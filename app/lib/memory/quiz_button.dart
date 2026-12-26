@@ -9,9 +9,15 @@ import '../widgets.dart';
 /// Starts as a round mic button on the left. Each time Memory comes into view it
 /// stretches across, the mic hops to the middle and "Quiz me" appears beside it.
 class QuizButton extends StatefulWidget {
-  const QuizButton({super.key, required this.active, required this.color, required this.onTap});
+  const QuizButton({
+    super.key,
+    required this.active,
+    required this.color,
+    required this.foreground,
+    required this.onTap,
+  });
   final bool active;
-  final Color color;
+  final Color color, foreground;
   final VoidCallback onTap;
 
   @override
@@ -75,7 +81,7 @@ class _QuizButtonState extends State<QuizButton> with SingleTickerProviderStateM
                 width: width,
                 padding: EdgeInsets.zero,
                 color: widget.color,
-                fg: Palette.onA,
+                fg: widget.foreground,
                 onTap: widget.onTap,
                 child: ExcludeSemantics(
                   child: Row(

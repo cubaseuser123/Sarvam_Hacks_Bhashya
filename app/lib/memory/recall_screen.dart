@@ -52,9 +52,9 @@ class _RecallScreenState extends State<RecallScreen> {
     final pal = widget.store.pal;
     final last = _at + 1 >= _items.length;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      value: pal.overPaper,
       child: Scaffold(
-        backgroundColor: _answered ? pal.c : pal.d,
+        backgroundColor: pal.dark ? pal.paper : (_answered ? pal.c : pal.d),
         body: DefaultTextStyle(
           style: txt(16, color: pal.ink),
           child: SafeArea(child: _answered ? _feedback(pal, last) : _question(pal)),
@@ -97,7 +97,7 @@ class _RecallScreenState extends State<RecallScreen> {
             Ph.mic,
             label: 'Done answering',
             color: pal.ink,
-            fg: Colors.white,
+            fg: pal.paper,
             size: 110,
             iconSize: 52,
             onTap: _answer,
@@ -135,7 +135,7 @@ class _RecallScreenState extends State<RecallScreen> {
           child: Column(
             spacing: 12,
             children: [
-              Btn.cta(last ? 'Done' : 'Next question', color: pal.ink, onTap: _next),
+              Btn.cta(last ? 'Done' : 'Next question', color: pal.ink, fg: pal.paper, onTap: _next),
               if (!last) Btn.pill('Finish', onTap: () => Navigator.pop(context)),
             ],
           ),

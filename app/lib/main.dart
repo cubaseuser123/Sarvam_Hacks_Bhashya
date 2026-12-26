@@ -94,7 +94,9 @@ class _HomeState extends State<Home> {
           if (!didPop) _slideTo(0);
         },
         child: Scaffold(
-          backgroundColor: _tab == 0 && store.current == null ? store.pal.a : store.pal.paper,
+          backgroundColor: _tab == 0 && store.current == null && !store.pal.dark
+              ? store.pal.a
+              : store.pal.paper,
           body: PageView(
             controller: _pages,
             onPageChanged: (tab) => setState(() => _tab = tab),

@@ -22,7 +22,7 @@ class Btn extends StatelessWidget {
     this.label,
     this.side = BorderSide.none,
     this.align = Alignment.center,
-  });
+  }) : washed = false;
 
   /// Full-width primary button.
   Btn.cta(
@@ -48,34 +48,30 @@ class Btn extends StatelessWidget {
        padding = const EdgeInsets.symmetric(horizontal: 16),
        label = null,
        side = BorderSide.none,
-       align = Alignment.center;
+       align = Alignment.center,
+       washed = false;
 
   /// Small text button.
-  Btn.pill(
-    String text, {
-    super.key,
-    required this.onTap,
-    this.color = const Color(0x240A0E32),
-    this.fg,
-    IconData? icon,
-  }) : child = Row(
-         mainAxisSize: MainAxisSize.min,
-         spacing: 6,
-         children: [
-           if (icon != null) Icon(icon, size: 18),
-           Flexible(
-             child: Text(text, textAlign: TextAlign.center, style: txt(14, weight: 600)),
-           ),
-         ],
-       ),
-       onLongPress = null,
-       radius = 22,
-       height = 44,
-       width = null,
-       padding = const EdgeInsets.symmetric(horizontal: 16),
-       label = null,
-       side = BorderSide.none,
-       align = Alignment.center;
+  Btn.pill(String text, {super.key, required this.onTap, this.color, this.fg, IconData? icon})
+    : child = Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          if (icon != null) Icon(icon, size: 18),
+          Flexible(
+            child: Text(text, textAlign: TextAlign.center, style: txt(14, weight: 600)),
+          ),
+        ],
+      ),
+      onLongPress = null,
+      radius = 22,
+      height = 44,
+      width = null,
+      padding = const EdgeInsets.symmetric(horizontal: 16),
+      label = null,
+      side = BorderSide.none,
+      align = Alignment.center,
+      washed = true;
 
   /// Round icon button.
   Btn.icon(
@@ -94,7 +90,8 @@ class Btn extends StatelessWidget {
        width = size,
        padding = EdgeInsets.zero,
        side = BorderSide.none,
-       align = Alignment.center;
+       align = Alignment.center,
+       washed = false;
 
   final Widget child;
   final VoidCallback? onTap, onLongPress;
@@ -106,6 +103,9 @@ class Btn extends StatelessWidget {
   final BorderSide side;
   final Alignment align;
 
+  /// Falls back to the theme's faint fill when no colour is given.
+  final bool washed;
+
   @override
   Widget build(BuildContext context) {
     final foreground = fg ?? DefaultTextStyle.of(context).style.color;
@@ -113,7 +113,7 @@ class Btn extends StatelessWidget {
       button: onTap != null,
       label: label,
       child: Material(
-        color: color ?? Colors.transparent,
+        color: color ?? (washed ? Theme.of(context).colorScheme.secondaryContainer : Colors.transparent),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -218,12 +218,17 @@ class HomeTabs extends StatelessWidget {
   final int index;
   final ValueChanged<int> onTab;
 
+  Color get _picked => pal.dark ? pal.e : pal.c;
+
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(color: pal.ink, borderRadius: BorderRadius.circular(32)),
+      decoration: BoxDecoration(
+        color: pal.dark ? pal.hero : pal.ink,
+        borderRadius: BorderRadius.circular(32),
+      ),
       child: Stack(
         children: [
           Positioned.fill(
@@ -235,7 +240,7 @@ class HomeTabs extends StatelessWidget {
                 widthFactor: .5,
                 heightFactor: 1,
                 child: DecoratedBox(
-                  decoration: BoxDecoration(color: pal.c, borderRadius: BorderRadius.circular(32)),
+                  decoration: BoxDecoration(color: _picked, borderRadius: BorderRadius.circular(32)),
                 ),
               ),
             ),
@@ -249,7 +254,7 @@ class HomeTabs extends StatelessWidget {
                     child: Btn(
                       onTap: () => onTab(i),
                       height: 52,
-                      fg: i == index ? pal.ink : Colors.white,
+                      fg: i == index ? pal.on(_picked) : (pal.dark ? pal.ink : pal.paper),
                       child: Text(name, style: txt(18, weight: 800)),
                     ),
                   ),
@@ -279,11 +284,11 @@ class AppDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: pal.paper,
+      backgroundColor: pal.panel,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(32),
-        side: BorderSide(color: pal.ink, width: 3),
+        side: BorderSide(color: pal.edge, width: 3),
       ),
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
@@ -313,16 +318,16 @@ Future<void> showAppSheet(BuildContext context, AppStore store, String title, Wi
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    barrierColor: store.pal.ink.withValues(alpha: .6),
+    barrierColor: store.pal.deep.withValues(alpha: .7),
     // Rebuilt with the store so a palette change shows at once.
     builder: (context) => ListenableBuilder(
       listenable: store,
       builder: (context, _) => Material(
-        color: store.pal.paper,
+        color: store.pal.panel,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
-          side: BorderSide(color: store.pal.ink, width: 3),
+          side: BorderSide(color: store.pal.edge, width: 3),
         ),
         child: DefaultTextStyle(
           style: txt(16, color: store.pal.ink),

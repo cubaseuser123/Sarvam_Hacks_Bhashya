@@ -12,6 +12,9 @@ enum Depth { zoom0, zoom1 }
 
 enum MemoryKind { saved, question, missed }
 
+/// The colour sets on offer; the first is the default.
+enum Colours { royal, peacock, saffron }
+
 class Book {
   Book({
     required this.id,
@@ -95,8 +98,7 @@ class MemoryItem {
 class Prefs {
   bool saveAlways = false;
 
-  /// Colour set: peacock, or saffron when true.
-  bool saffron = false;
+  Colours colours = Colours.royal;
   Mode mode = Mode.normal;
   double speed = 1;
   Depth depth = Depth.zoom0;
@@ -106,7 +108,7 @@ class Prefs {
 
   Map<String, Object> toJson() => {
     'save_always': saveAlways,
-    'saffron': saffron,
+    'colours': colours.name,
     'mode': mode.name,
     'speed': speed,
     'depth': depth.name,
@@ -116,7 +118,7 @@ class Prefs {
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
     ..saveAlways = j['save_always'] as bool
     // Missing in data saved by earlier builds.
-    ..saffron = j['saffron'] as bool? ?? false
+    ..colours = Colours.values.asNameMap()[j['colours']] ?? Colours.royal
     ..mode = Mode.values.byName(j['mode'] as String)
     // Earlier builds saved a named pace.
     ..speed =

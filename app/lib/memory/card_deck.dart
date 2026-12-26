@@ -159,7 +159,12 @@ class _CardDeckState extends State<CardDeck> with SingleTickerProviderStateMixin
             onTap: top && !busy ? () => _throw(item, const Offset(-1, 0), room) : null,
             onPanUpdate: top && !busy ? (d) => setState(() => _drag += d.delta) : null,
             onPanEnd: top && !busy ? (d) => _release(item, d.velocity.pixelsPerSecond, room) : null,
-            child: Slate(item: item, color: color, ink: widget.pal.ink, written: top || item == _moving),
+            child: Slate(
+              item: item,
+              color: color,
+              ink: widget.pal.on(color),
+              written: top || item == _moving,
+            ),
           ),
         ),
       ),

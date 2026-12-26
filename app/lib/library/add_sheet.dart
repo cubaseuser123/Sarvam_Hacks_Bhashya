@@ -62,7 +62,7 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
           Navigator.pop(sheet);
           final title = await showDialog<String>(
             context: context,
-            barrierColor: pal.ink.withValues(alpha: .6),
+            barrierColor: pal.deep.withValues(alpha: .7),
             builder: (_) => _LinkDialog(pal),
           );
           if (title != null) store.addBook(title, 'Web link, waiting to be processed');
@@ -126,7 +126,7 @@ class _LinkDialogState extends State<_LinkDialog> {
           filled: true,
           fillColor: pal.soft,
           enabledBorder: edge(pal.soft),
-          focusedBorder: edge(pal.ink),
+          focusedBorder: edge(pal.edge),
           errorBorder: edge(Theme.of(context).colorScheme.error),
           focusedErrorBorder: edge(Theme.of(context).colorScheme.error),
         ),
@@ -134,7 +134,7 @@ class _LinkDialogState extends State<_LinkDialog> {
       ),
       actions: [
         Btn.pill('Cancel', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context)),
-        Btn.pill('Add', color: pal.a, fg: Palette.onA, onTap: _submit),
+        Btn.pill('Add', color: pal.a, fg: pal.on(pal.a), onTap: _submit),
       ],
     );
   }

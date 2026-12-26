@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
 import '../theme.dart';
@@ -15,7 +16,8 @@ class Dock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const wash = Color(0x240A0E32);
+    final pal = c.store.pal;
+    final wash = pal.wash;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 22),
       child: Row(
@@ -32,8 +34,8 @@ class Dock extends StatelessWidget {
           Btn.icon(
             Ph.mic,
             label: 'Speak',
-            color: c.store.pal.ink,
-            fg: Colors.white,
+            color: pal.ink,
+            fg: pal.paper,
             size: 96,
             iconSize: 44,
             onTap: c.listen,
@@ -81,7 +83,7 @@ class ReadView extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = c.sentence.split(' ');
     // At least 3:1 against each background.
-    final unread = c.store.prefs.saffron ? .68 : .55;
+    final unread = c.store.prefs.colours == Colours.saffron ? .68 : .55;
     // Smaller type when the phone is short for its text size.
     final short = MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) < 620;
     return Column(
@@ -166,10 +168,29 @@ class _KeepInViewState extends State<_KeepInView> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// Says these are not the author's words; a red tag where the screens share one navy.
+class _AiLabel extends StatelessWidget {
+  const _AiLabel(this.pal);
+  final Palette pal;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(
+      'The AI is talking, not the author',
+      style: txt(16, weight: 700, color: pal.dark ? pal.on(pal.e) : null),
+    );
+    if (!pal.dark) return text;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: pal.e, borderRadius: BorderRadius.circular(20)),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), child: text),
+    );
+  }
+}
+
 /// The four pipeline stages. The chosen one is filled and steps out to the right.
 class _Steps extends StatelessWidget {
-  const _Steps({required this.ink, required this.on, this.onTap});
-  final Color ink;
+  const _Steps({required this.ink, required this.paper, required this.on, this.onTap});
+  final Color ink, paper;
   final int on;
   final ValueChanged<int>? onTap;
 
@@ -193,7 +214,7 @@ class _Steps extends StatelessWidget {
                 radius: 18,
                 align: Alignment.centerLeft,
                 color: i == on ? ink : null,
-                fg: i == on ? Colors.white : ink,
+                fg: i == on ? paper : ink,
                 side: BorderSide(color: ink, width: 3),
                 child: Text(name, style: txt(24, weight: 800)),
               ),
@@ -216,12 +237,12 @@ class FigureView extends StatelessWidget {
         Expanded(
           child: Fill(
             children: [
-              Text('The AI is talking, not the author', style: txt(16, weight: 700)),
+              _AiLabel(c.store.pal),
               Text(
                 'Picture a four-stage assembly line. Only the third stage may reword the author.',
                 style: txt(27, weight: 800, height: 1.15),
               ),
-              _Steps(ink: ink, on: 1),
+              _Steps(ink: ink, paper: c.store.pal.paper, on: 1),
             ],
           ),
         ),
@@ -252,7 +273,7 @@ class WalkView extends StatelessWidget {
           child: Fill(
             children: [
               Text('Step ${c.step + 1} of 4', style: txt(16, weight: 700)),
-              _Steps(ink: ink, on: c.step, onTap: c.setStep),
+              _Steps(ink: ink, paper: c.store.pal.paper, on: c.step, onTap: c.setStep),
               Text(pipelineSteps[c.step], style: txt(26, weight: 600, height: 1.2)),
             ],
           ),
@@ -279,7 +300,7 @@ class CodeView extends StatelessWidget {
         Expanded(
           child: Fill(
             children: [
-              Text('The AI is talking, not the author', style: txt(16, weight: 700)),
+              _AiLabel(c.store.pal),
               Text(
                 c.literal
                     ? 'Reading the code as written.'
@@ -289,7 +310,11 @@ class CodeView extends StatelessWidget {
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(24)),
+                decoration: BoxDecoration(
+                  color: c.store.pal.deep,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: c.store.pal.edge),
+                ),
                 child: const SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Text(
@@ -343,7 +368,7 @@ class ListenView extends StatelessWidget {
                   Ph.mic,
                   label: 'Finish speaking',
                   color: ink,
-                  fg: Colors.white,
+                  fg: c.store.pal.paper,
                   size: 150,
                   iconSize: 70,
                   onTap: c.finishListening,
@@ -359,7 +384,12 @@ class ListenView extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Btn.cta('Never mind', color: ink, onTap: () => c.show(ReaderView.read)),
+          child: Btn.cta(
+            'Never mind',
+            color: ink,
+            fg: c.store.pal.paper,
+            onTap: () => c.show(ReaderView.read),
+          ),
         ),
       ],
     );
@@ -455,7 +485,7 @@ class WebView extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Btn.cta('Cancel', color: ink, onTap: () => c.show(ReaderView.answer)),
+          child: Btn.cta('Cancel', color: ink, fg: c.store.pal.paper, onTap: () => c.show(ReaderView.answer)),
         ),
       ],
     );

@@ -21,6 +21,7 @@ Future<void> showCitation(BuildContext context, ReaderController c) {
         Btn.cta(
           'Read it to me',
           color: pal.ink,
+          fg: pal.paper,
           onTap: () {
             Navigator.pop(sheet);
             say(context, 'No audio yet. Voice comes next');
@@ -47,7 +48,7 @@ Future<void> showChapters(BuildContext context, ReaderController c, VoidCallback
             radius: 24,
             align: Alignment.centerLeft,
             color: i == 1 ? pal.a : pal.soft,
-            fg: i == 1 ? Palette.onA : pal.ink,
+            fg: i == 1 ? pal.on(pal.a) : pal.ink,
             onTap: () {
               if (i != 1) return say(context, 'Only chapter 2 has sample text for now');
               Navigator.pop(sheet);
@@ -98,7 +99,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
                     radius: 22,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     color: entry.value == current ? pal.a : pal.soft,
-                    fg: entry.value == current ? Palette.onA : pal.ink,
+                    fg: entry.value == current ? pal.on(pal.a) : pal.ink,
                     onTap: () {
                       store.updatePrefs((prefs) => set(prefs, entry.value));
                       c.refresh();
@@ -132,7 +133,12 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
             p.depth,
             (p, v) => p.depth = v,
           ),
-          choice('Colours', {'Peacock': false, 'Saffron': true}, p.saffron, (p, v) => p.saffron = v),
+          choice(
+            'Colours',
+            {'Royal': Colours.royal, 'Peacock': Colours.peacock, 'Saffron': Colours.saffron},
+            p.colours,
+            (p, v) => p.colours = v,
+          ),
           Text('Or just say it: “read a bit slower”.', style: txt(13)),
         ],
       ),
@@ -163,7 +169,7 @@ class _SpeedSlider extends StatelessWidget {
             trackHeight: 10,
             activeTrackColor: pal.a,
             inactiveTrackColor: pal.soft,
-            activeTickMarkColor: Palette.onA,
+            activeTickMarkColor: pal.on(pal.a),
             inactiveTickMarkColor: pal.ink,
             thumbColor: pal.a,
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 14),

@@ -33,7 +33,7 @@ class MemoryScreen extends StatelessWidget {
     final saved = store.itemsOf(MemoryKind.saved);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      value: pal.overPaper,
       child: ColoredBox(
         color: pal.paper,
         child: DefaultTextStyle(
@@ -69,8 +69,8 @@ class MemoryScreen extends StatelessWidget {
                                   selected: tab == kind,
                                   child: Btn.pill(
                                     name,
-                                    color: tab == kind ? pal.ink : const Color(0x240A0E32),
-                                    fg: tab == kind ? Colors.white : pal.ink,
+                                    color: tab == kind ? pal.ink : pal.wash,
+                                    fg: tab == kind ? pal.paper : pal.ink,
                                     onTap: () => onKind(tab),
                                   ),
                                 ),
@@ -85,6 +85,7 @@ class MemoryScreen extends StatelessWidget {
                       child: QuizButton(
                         active: active,
                         color: pal.a,
+                        foreground: pal.on(pal.a),
                         onTap: saved.isEmpty
                             ? () => say(context, 'Save something first, then quiz yourself')
                             : () => Navigator.push(

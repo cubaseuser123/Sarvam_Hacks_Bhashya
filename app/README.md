@@ -18,4 +18,4 @@ flutter test
 flutter build apk --debug
 ```
 
-`theme/` holds the clickable design history, from the first directions to the current look.
+`theme/` holds the clickable design history, from the first directions to the current look (`theme/5-current.html`).

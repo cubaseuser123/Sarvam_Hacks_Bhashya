@@ -1,7 +1,7 @@
 import base64
 import logging
 
-VOICE_A_SPEAKER = "shubh_en_narration_gentle"
+VOICE_A_SPEAKER = "ratan_hi_documentary"
 SAMPLE_RATE = 24000
 CHUNK_BYTES = 960
 

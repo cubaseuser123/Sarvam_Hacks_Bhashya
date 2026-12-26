@@ -145,14 +145,80 @@ class EmptyLibrary extends StatelessWidget {
   }
 }
 
+/// Grain and knots drawn over timber, with seams between boards on the back panel.
+class _Grain extends CustomPainter {
+  const _Grain(this.seed, {this.upright = false, this.boards = false});
+  final int seed;
+  final bool upright, boards;
+
+  static const _darkLine = Color(0x40281204);
+  static const _lightLine = Color(0x2EFFDCA8);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    // Drawn along x, and turned a quarter for upright grain.
+    if (upright) {
+      canvas
+        ..translate(size.width, 0)
+        ..rotate(math.pi / 2);
+    }
+    final length = upright ? size.height : size.width;
+    final across = upright ? size.width : size.height;
+    final random = math.Random(seed);
+    final line = Paint()..style = PaintingStyle.stroke;
+
+    for (var y = 1.5; y < across; y += 2.5 + random.nextDouble() * 5) {
+      line
+        ..strokeWidth = .5 + random.nextDouble() * 1.3
+        ..color = random.nextInt(3) == 0 ? _lightLine : _darkLine;
+      final path = Path()..moveTo(0, y);
+      for (var x = 0.0; x < length;) {
+        final step = 36 + random.nextDouble() * 70;
+        path.quadraticBezierTo(x + step / 2, y + (random.nextDouble() - .5) * 6, x + step, y);
+        x += step;
+      }
+      canvas.drawPath(path, line);
+    }
+
+    line
+      ..strokeWidth = 1
+      ..color = _darkLine;
+    for (var i = 0; i < (length * across / 14000).ceil(); i++) {
+      final at = Offset(random.nextDouble() * length, random.nextDouble() * across);
+      for (var ring = 3; ring > 0; ring--) {
+        canvas.drawOval(Rect.fromCenter(center: at, width: ring * 8, height: ring * 2.6), line);
+      }
+    }
+
+    if (boards) {
+      for (var y = 58.0; y < across - 20; y += 58) {
+        canvas.drawLine(Offset(0, y), Offset(length, y), line..strokeWidth = 2);
+        canvas.drawLine(
+          Offset(0, y + 2),
+          Offset(length, y + 2),
+          Paint()
+            ..color = _lightLine
+            ..strokeWidth = 1,
+        );
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_Grain old) => old.seed != seed;
+}
+
 /// One level of the bookcase: the books, the two side walls and the plank they stand on.
 class _ShelfRow extends StatelessWidget {
-  const _ShelfRow({required this.books, required this.columns, required this.top, required this.dim});
+  const _ShelfRow({required this.books, required this.columns, required this.level, required this.dim});
   final List<Widget> books;
   final int columns;
 
-  /// The first level also draws the top rail.
-  final bool top;
+  /// Counted from the top. Also varies the grain, so no two levels match.
+  final int level;
 
   /// Shades the timber on a dark page.
   final bool dim;
@@ -164,47 +230,66 @@ class _ShelfRow extends StatelessWidget {
   static const _shade = Color(0xFF75492A);
   static const _back = Color(0xFF93603A);
 
+  /// A board seen edge on: the shelf under each level, and the rail on top.
+  Widget _plank(int seed) => Container(
+    height: 14,
+    foregroundDecoration: const BoxDecoration(
+      // The lit top edge.
+      border: Border(top: BorderSide(color: Color(0x40FFE3B8), width: 1.5)),
+    ),
+    decoration: BoxDecoration(
+      borderRadius: const BorderRadius.all(Radius.circular(2)),
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [_tone(_light), _tone(_light), _tone(_shade)],
+        stops: const [0, .45, 1],
+      ),
+    ),
+    child: CustomPaint(size: Size.infinite, painter: _Grain(seed)),
+  );
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Container(
+        if (level == 0) _plank(99),
+        ColoredBox(
           color: _tone(_wood),
-          padding: EdgeInsets.fromLTRB(8, top ? 10 : 0, 8, 0),
-          child: DecoratedBox(
-            // Darker just under the plank above.
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [_tone(_shade), _tone(_back)],
-                stops: [0, .3],
-              ),
-            ),
+          child: CustomPaint(
+            painter: _Grain(level * 3, upright: true),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 18, 10, 0),
-              child: Row(
-                spacing: 10,
-                children: [
-                  for (var i = 0; i < columns; i++)
-                    Expanded(child: AspectRatio(aspectRatio: .66, child: i < books.length ? books[i] : null)),
-                ],
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: DecoratedBox(
+                // Darker just under the plank above.
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [_tone(_shade), _tone(_back)],
+                    stops: const [0, .3],
+                  ),
+                ),
+                child: CustomPaint(
+                  painter: _Grain(level * 3 + 1, upright: true, boards: true),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 18, 10, 0),
+                    child: Row(
+                      spacing: 10,
+                      children: [
+                        for (var i = 0; i < columns; i++)
+                          Expanded(
+                            child: AspectRatio(aspectRatio: .66, child: i < books.length ? books[i] : null),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
-        Container(
-          height: 14,
-          decoration: BoxDecoration(
-            borderRadius: const BorderRadius.all(Radius.circular(2)),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [_tone(_light), _tone(_light), _tone(_shade)],
-              stops: [0, .45, 1],
-            ),
-          ),
-        ),
+        _plank(level * 3 + 2),
       ],
     );
   }
@@ -266,7 +351,7 @@ class LibraryScreen extends StatelessWidget {
                   sliver: SliverList.builder(
                     itemCount: levels,
                     itemBuilder: (context, level) => _ShelfRow(
-                      top: level == 0,
+                      level: level,
                       dim: pal.dark,
                       columns: columns,
                       books: [

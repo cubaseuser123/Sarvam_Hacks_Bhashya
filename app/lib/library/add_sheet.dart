@@ -21,6 +21,10 @@ String? linkTitle(String input) {
 }
 
 Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Book> openBook) {
+  if (store.books.length >= AppStore.maxBooks) {
+    say(context, 'The shelf holds ${AppStore.maxBooks} books. Hold one to remove it.');
+    return Future.value();
+  }
   final pal = store.pal;
   return showAppSheet(context, store, 'Add a book', (sheet) {
     Widget line(IconData icon, String text, VoidCallback onTap) => Btn(

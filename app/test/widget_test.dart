@@ -234,6 +234,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the shelf stops at 30 books', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = await AppStore.load();
+    store.books.removeWhere((b) => b.sample);
+    while (store.books.length < AppStore.maxBooks - 1) {
+      store.addBook('Book ${store.books.length}', 'PDF, waiting to be processed');
+    }
+    // Only as many samples come back as there is room for.
+    store.addSamples();
+    expect(store.books, hasLength(AppStore.maxBooks));
+
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester, 3000);
+    await tap(tester, find.text('Library'));
+    await tap(tester, find.byIcon(Ph.plus));
+    expect(find.text('Upload a PDF or EPUB'), findsNothing);
+    expect(find.textContaining('The shelf holds 30 books'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.scrollUntilVisible(
+      find.text('Hold a book to remove it.'),
+      500,
+      scrollable: find
+          .descendant(of: find.byKey(const PageStorageKey('library')), matching: find.byType(Scrollable))
+          .first,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the speed knob stops on the listed speeds', (tester) async {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));

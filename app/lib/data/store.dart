@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,9 @@ class AppStore extends ChangeNotifier {
   AppStore._(this._disk);
 
   static const _key = 'bhashya_v1';
+
+  /// As many as the library shelf takes.
+  static const maxBooks = 30;
   final SharedPreferencesAsync _disk;
 
   List<Book> books = sampleBooks();
@@ -96,7 +100,7 @@ class AppStore extends ChangeNotifier {
   /// Brings back any sample book that was removed and returns the first one.
   Book addSamples() {
     final have = {for (final b in books) b.id};
-    books.addAll(sampleBooks().where((b) => !have.contains(b.id)));
+    books.addAll(sampleBooks().where((b) => !have.contains(b.id)).take(math.max(0, maxBooks - books.length)));
     _changed();
     return books.firstWhere((b) => b.sample);
   }

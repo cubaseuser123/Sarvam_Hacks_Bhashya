@@ -1,0 +1,305 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'data/store.dart';
+import 'icons.dart';
+import 'theme.dart';
+
+/// The one button shape used everywhere: a rounded, coloured tap target.
+class Btn extends StatelessWidget {
+  const Btn({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.onLongPress,
+    this.color,
+    this.fg,
+    this.radius = 32,
+    this.height = 44,
+    this.width,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16),
+    this.label,
+    this.side = BorderSide.none,
+    this.align = Alignment.center,
+  });
+
+  /// Full-width primary button.
+  Btn.cta(
+    String text, {
+    super.key,
+    required this.onTap,
+    required Color this.color,
+    this.fg = Colors.white,
+    IconData? icon,
+    double size = 20,
+  }) : child = Row(
+         mainAxisSize: MainAxisSize.min,
+         spacing: 10,
+         children: [
+           if (icon != null) Icon(icon),
+           Flexible(child: Text(text, style: txt(size, weight: 800))),
+         ],
+       ),
+       onLongPress = null,
+       radius = 32,
+       height = 64,
+       width = double.infinity,
+       padding = const EdgeInsets.symmetric(horizontal: 16),
+       label = null,
+       side = BorderSide.none,
+       align = Alignment.center;
+
+  /// Small text button.
+  Btn.pill(
+    String text, {
+    super.key,
+    required this.onTap,
+    this.color = const Color(0x240A0E32),
+    this.fg,
+    IconData? icon,
+  }) : child = Row(
+         mainAxisSize: MainAxisSize.min,
+         spacing: 6,
+         children: [
+           if (icon != null) Icon(icon, size: 18),
+           Flexible(
+             child: Text(text, textAlign: TextAlign.center, style: txt(14, weight: 600)),
+           ),
+         ],
+       ),
+       onLongPress = null,
+       radius = 22,
+       height = 44,
+       width = null,
+       padding = const EdgeInsets.symmetric(horizontal: 16),
+       label = null,
+       side = BorderSide.none,
+       align = Alignment.center;
+
+  /// Round icon button.
+  Btn.icon(
+    IconData icon, {
+    super.key,
+    required String this.label,
+    required this.onTap,
+    this.color = Colors.transparent,
+    this.fg,
+    double size = 48,
+    double iconSize = 22,
+  }) : child = Icon(icon, size: iconSize),
+       onLongPress = null,
+       radius = size / 2,
+       height = size,
+       width = size,
+       padding = EdgeInsets.zero,
+       side = BorderSide.none,
+       align = Alignment.center;
+
+  final Widget child;
+  final VoidCallback? onTap, onLongPress;
+  final Color? color, fg;
+  final double radius, height;
+  final double? width;
+  final EdgeInsets padding;
+  final String? label;
+  final BorderSide side;
+  final Alignment align;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = fg ?? DefaultTextStyle.of(context).style.color;
+    return Semantics(
+      button: onTap != null,
+      label: label,
+      child: Material(
+        color: color ?? Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height, minWidth: width ?? 0),
+            child: Padding(
+              padding: padding,
+              child: Align(
+                alignment: align,
+                widthFactor: width == double.infinity ? null : 1,
+                heightFactor: 1,
+                child: IconTheme.merge(
+                  data: IconThemeData(color: foreground),
+                  child: DefaultTextStyle.merge(
+                    style: TextStyle(color: foreground),
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Content that is centred or bottom-aligned when there is room and scrolls when there is not.
+class Fill extends StatelessWidget {
+  const Fill({
+    super.key,
+    required this.children,
+    this.main = MainAxisAlignment.start,
+    this.cross = CrossAxisAlignment.start,
+    this.spacing = 12,
+  });
+
+  final List<Widget> children;
+  final MainAxisAlignment main;
+  final CrossAxisAlignment cross;
+  final double spacing;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: (box.maxHeight - 16).clamp(0, double.infinity)),
+          child: SizedBox(
+            width: double.infinity,
+            child: Column(
+              mainAxisAlignment: main,
+              crossAxisAlignment: cross,
+              spacing: spacing,
+              children: children,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom "Books / Memory" switch.
+class HomeTabs extends StatelessWidget {
+  const HomeTabs({super.key, required this.pal, required this.index, required this.onTab});
+  final Palette pal;
+  final int index;
+  final ValueChanged<int> onTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(color: pal.ink, borderRadius: BorderRadius.circular(32)),
+      child: Row(
+        children: [
+          for (final (i, name) in const ['Books', 'Memory'].indexed)
+            Expanded(
+              child: Semantics(
+                selected: i == index,
+                child: Btn(
+                  onTap: () => onTab(i),
+                  height: 52,
+                  color: i == index ? pal.c : null,
+                  fg: i == index ? pal.ink : Colors.white,
+                  child: Text(name, style: txt(18, weight: 800)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bottom sheet in the app's rounded style.
+Future<void> showAppSheet(BuildContext context, AppStore store, String title, WidgetBuilder body) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    // Rebuilt with the store so a palette change shows at once.
+    builder: (context) => ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => Material(
+        color: store.pal.paper,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
+        child: DefaultTextStyle(
+          style: txt(16, color: store.pal.ink),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // The header stays put; a tall sheet on a small phone leaves no outside area to tap.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 14, 6),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(title, style: txt(30, weight: 800, height: 1.1))),
+                    Btn.icon(
+                      Ph.close,
+                      label: 'Close',
+                      fg: store.pal.ink,
+                      onTap: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(22, 6, 22, 22 + MediaQuery.viewPaddingOf(context).bottom),
+                  child: body(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+OverlayEntry? _toast;
+Timer? _toastTimer;
+
+void _dismissToast() {
+  _toastTimer?.cancel();
+  _toast?.remove();
+  _toast = null;
+}
+
+/// A short message that never blocks a tap, so it cannot cover the mic.
+/// A timer removes it, so it lasts as long with system animations turned off.
+void say(BuildContext context, String message) {
+  _dismissToast();
+  final entry = OverlayEntry(
+    builder: (context) => Positioned(
+      left: 16,
+      right: 16,
+      bottom: 150,
+      child: IgnorePointer(
+        child: Center(
+          child: Semantics(
+            liveRegion: true,
+            child: Material(
+              color: Colors.white,
+              elevation: 6,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Text(message, style: txt(14, weight: 600, color: const Color(0xFF111111))),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  _toast = entry;
+  Overlay.of(context, rootOverlay: true).insert(entry);
+  _toastTimer = Timer(const Duration(seconds: 2), _dismissToast);
+}

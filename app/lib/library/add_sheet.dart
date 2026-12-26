@@ -1,0 +1,113 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/models.dart';
+import '../data/store.dart';
+import '../icons.dart';
+import '../theme.dart';
+import '../widgets.dart';
+
+/// Returns the link as a book title, or null if it is not a web link.
+String? linkTitle(String input) {
+  final uri = Uri.tryParse(input.trim());
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) return null;
+  final last = uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+  return last == null ? uri.host : '${uri.host}: $last';
+}
+
+Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Book> openBook) {
+  final pal = store.pal;
+  return showAppSheet(context, store, 'Add a book', (sheet) {
+    Widget line(IconData icon, String text, VoidCallback onTap) => Btn(
+      height: 60,
+      radius: 24,
+      align: Alignment.centerLeft,
+      color: pal.soft,
+      fg: pal.ink,
+      onTap: onTap,
+      child: Row(
+        spacing: 14,
+        children: [
+          Icon(icon, size: 26),
+          Expanded(child: Text(text, style: txt(16, weight: 600))),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        line(Ph.fileUp, 'Upload a PDF or EPUB', () async {
+          Navigator.pop(sheet);
+          try {
+            // Copies the pick to the cache in chunks, so a large book does not run out of memory.
+            final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf', 'epub']);
+            if (file == null) return;
+            final kind = file.name.toLowerCase().endsWith('.epub') ? 'EPUB' : 'PDF';
+            // ponytail: only the name is kept; copy the file in when upload to the backend exists.
+            store.addBook(file.name, '$kind, waiting to be processed');
+          } catch (error) {
+            debugPrint('File picker failed: $error');
+            if (context.mounted) say(context, 'Could not open that file');
+          }
+        }),
+        line(Ph.link, 'Paste a web link', () async {
+          Navigator.pop(sheet);
+          final title = await showDialog<String>(context: context, builder: (_) => const _LinkDialog());
+          if (title != null) store.addBook(title, 'Web link, waiting to be processed');
+        }),
+        line(Ph.books, 'Try a sample book', () {
+          Navigator.pop(sheet);
+          openBook(store.addSamples());
+        }),
+        Text('Sharing a PDF or link from other apps comes later.', style: txt(13)),
+      ],
+    );
+  });
+}
+
+class _LinkDialog extends StatefulWidget {
+  const _LinkDialog();
+
+  @override
+  State<_LinkDialog> createState() => _LinkDialogState();
+}
+
+class _LinkDialogState extends State<_LinkDialog> {
+  final _text = TextEditingController();
+  String? _error;
+
+  void _submit() {
+    final title = linkTitle(_text.text);
+    if (title == null) {
+      setState(() => _error = 'Enter a link starting with http:// or https://');
+    } else {
+      Navigator.pop(context, title);
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Paste a web link'),
+      content: TextField(
+        controller: _text,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        decoration: InputDecoration(hintText: 'https://', errorText: _error, errorMaxLines: 2),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: _submit, child: const Text('Add')),
+      ],
+    );
+  }
+}

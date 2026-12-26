@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 
@@ -12,6 +13,9 @@ from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+from agent import get_adapter
+from agent.narrator import read_chapter
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -73,9 +77,19 @@ async def run_bot(webrtc_connection):
         ]
     )
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
+    reader_task = None
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport_obj, client):
+        nonlocal reader_task
+        adapter = get_adapter()
+        if adapter is not None:
+            reader_task = asyncio.create_task(read_chapter(task, adapter, api_key))
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport_obj, client):
+        if reader_task and not reader_task.done():
+            reader_task.cancel()
         await task.cancel()
 
     try:

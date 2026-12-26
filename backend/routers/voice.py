@@ -25,20 +25,29 @@ def voice_status(request: Request) -> dict:
 
 
 def mount_voice(app: FastAPI, adapter: Any) -> dict:
+    voice = None
+    module_name = "agent"
     try:
-        voice = importlib.import_module("bhashya_voice")
+        voice = importlib.import_module("agent")
+    except ModuleNotFoundError:
+        try:
+            voice = importlib.import_module("bhashya_voice")
+            module_name = "bhashya_voice"
+        except Exception as exc:  # noqa: BLE001
+            logger.info("agent/bhashya_voice not installed; voice routes disabled (%s)", exc)
+            return dict(_NOT_MOUNTED)
     except Exception as exc:  # noqa: BLE001
-        logger.info("bhashya_voice not installed; voice routes disabled (%s)", exc)
+        logger.info("agent not mounted; voice routes disabled (%s)", exc)
         return dict(_NOT_MOUNTED)
 
     voice_router = getattr(voice, "router", None)
     if voice_router is None:
-        logger.info("bhashya_voice has no 'router'; voice routes disabled")
+        logger.info("%s has no 'router'; voice routes disabled", module_name)
         return dict(_NOT_MOUNTED)
 
     modules = [voice]
     try:
-        app_module = importlib.import_module("bhashya_voice.app")
+        app_module = importlib.import_module(f"{module_name}.app")
     except Exception:  # noqa: BLE001
         app_module = None
     if app_module is not None and app_module is not voice:
@@ -46,11 +55,11 @@ def mount_voice(app: FastAPI, adapter: Any) -> dict:
 
     integration = _wire_adapter(app, modules, voice, adapter)
     if integration is None:
-        logger.warning("bhashya_voice router mounted but no adapter hook was found")
+        logger.warning("%s router mounted but no adapter hook was found", module_name)
         integration = "unwired"
 
     app.include_router(voice_router)
-    logger.info("bhashya_voice router mounted (%s)", integration)
+    logger.info("%s router mounted (%s)", module_name, integration)
     return {"mounted": True, "adapter": "sqlite", "integration": integration}
 
 

@@ -137,14 +137,8 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
             p.depth,
             (p, v) => p.depth = v,
           ),
-          choice(
-            'Explain in',
-            {'English': 'en-IN', 'Hindi': 'hi-IN', 'Hinglish': 'hi-Latn'},
-            p.language,
-            (p, v) => p.language = v,
-          ),
           choice('Colours', {'Cool': false, 'Warm': true}, p.warm, (p, v) => p.warm = v),
-          Text('Or just say it: “thoda dheere padho”.', style: txt(13)),
+          Text('Or just say it: “read a bit slower”.', style: txt(13)),
         ],
       ),
     );

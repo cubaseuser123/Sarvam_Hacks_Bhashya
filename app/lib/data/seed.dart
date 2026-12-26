@@ -44,7 +44,7 @@ List<Book> sampleBooks() => [
     progress: .4,
     sample: true,
   ),
-  Book(id: 'sochne', title: 'सोचने की कला', detail: 'Hindi PDF, pages missing', progress: .62, sample: true),
+  Book(id: 'sochne', title: 'The Art of Thinking', detail: 'PDF, pages missing', progress: .62, sample: true),
   Book(id: 'sleep', title: 'Why Sleep Sets Memory', detail: 'Web article', progress: .15, sample: true),
   Book(id: 'failure', title: 'Designing for Failure', detail: 'EPUB', progress: .81, sample: true),
 ];
@@ -59,12 +59,12 @@ List<MemoryItem> sampleMemory() {
   return [
     saved(
       'Stage one takes whatever arrives: a file, a link, or a share.',
-      'system design ke liye useful hai',
+      'useful for system design',
       Mastery.untested,
     ),
-    saved(pipelineAnchor, 'interview mein poochte hain', Mastery.shaky),
+    saved(pipelineAnchor, 'they ask this in interviews', Mastery.shaky),
     saved('Only the third stage may reword the author.', 'this is the whole idea', Mastery.solid),
-    saved('सुनकर याद करना ज़्यादा टिकता है।', 'hindi mein dobara sunna hai', Mastery.revisit),
+    saved('Listening back helps you remember longer.', 'want to hear this again', Mastery.revisit),
     question(
       'Why may only the third stage rewrite?',
       "Because the author's words are the product.",
@@ -72,7 +72,7 @@ List<MemoryItem> sampleMemory() {
     ),
     question('What is the fastest TTS latency now?', 'Checked outside the book.', 'Web'),
     missed('Figure 2.4 axis labels', 'Too blurry to read, so nothing was guessed.', 'Unreadable'),
-    missed('सोचने की कला, pages 97 to 120', 'A paywall stopped the import.', 'Partial'),
+    missed('The Art of Thinking, pages 97 to 120', 'A paywall stopped the import.', 'Partial'),
     missed('Chapter 3 bibliography', 'You said “skip this part”.', 'Skipped'),
   ];
 }

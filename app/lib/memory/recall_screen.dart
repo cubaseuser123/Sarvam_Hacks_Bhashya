@@ -87,7 +87,7 @@ class _RecallScreenState extends State<RecallScreen> {
                     : 'You saved “${_items[_at].text}”. Tell me what it means.',
                 style: txt(34, weight: 600, height: 1.14),
               ),
-              Text('In your own words. Any language.', style: txt(16)),
+              Text('In your own words.', style: txt(16)),
             ],
           ),
         ),

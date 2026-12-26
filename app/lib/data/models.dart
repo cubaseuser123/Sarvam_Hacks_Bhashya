@@ -99,7 +99,7 @@ class Prefs {
   Depth depth = Depth.zoom0;
 
   /// en-IN, hi-IN or hi-Latn (Hinglish).
-  String language = 'hi-Latn';
+  String language = 'en-IN';
 
   Map<String, Object> toJson() => {
     'save_always': saveAlways,

@@ -40,9 +40,8 @@ class DemoVoice implements VoiceSession {
   @override
   void finishListening() => _events.add(
     const Answered(
-      'ruko, yeh layout wala part simple mein samjhao',
-      'Matlab app pehle page ko samajhta hai: kya heading hai, kya diagram, kya code. '
-          'Uske baad hi padhna shuru karta hai.',
+      'wait, explain this layout part in simple words',
+      'The app first understands the page: what is a heading, what is a diagram, what is code. Only then does it start reading.',
       'From the book, page 31',
     ),
   );

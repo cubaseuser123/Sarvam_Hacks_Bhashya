@@ -323,7 +323,7 @@ class ListenView extends StatelessWidget {
                 ),
               ),
               Text(
-                'Ask in any language.\nThe book is paused on your sentence.',
+                'Ask your question.\nThe book is paused on your sentence.',
                 textAlign: TextAlign.center,
                 style: txt(20),
               ),

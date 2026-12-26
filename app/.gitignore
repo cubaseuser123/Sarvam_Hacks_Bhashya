@@ -47,6 +47,9 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Kotlin compile cache
+android/.kotlin/
+
 # Local docs (repo is public)
 tempdocs/
 progress.md

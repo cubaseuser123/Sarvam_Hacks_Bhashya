@@ -122,6 +122,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   Widget _bar(BuildContext context, Color fg) {
+    c.screenReader = MediaQuery.accessibleNavigationOf(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
       child: Row(

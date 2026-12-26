@@ -80,6 +80,10 @@ class ReadView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final words = c.sentence.split(' ');
+    // At least 3:1 against each background.
+    final unread = c.store.prefs.saffron ? .68 : .55;
+    // Smaller type when the phone is short for its text size.
+    final short = MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) < 620;
     return Column(
       children: [
         Expanded(
@@ -91,28 +95,34 @@ class ReadView extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 8,
                 children: [
-                  Text(previousSentence, style: txt(20, color: Palette.onA.withValues(alpha: .8))),
+                  Text(c.previous, style: txt(20, color: Palette.onA.withValues(alpha: .8))),
                   Btn(
                     color: const Color(0x33FFFFFF),
                     radius: 14,
                     height: 32,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     onTap: () => showCitation(context, c),
-                    child: Text('[12]', style: txt(14)),
+                    child: Text('[12]', style: txt(14), semanticsLabel: 'Citation 12'),
                   ),
                 ],
               ),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    for (final (i, word) in words.indexed)
-                      TextSpan(
-                        text: '$word ',
-                        style: TextStyle(color: Palette.onA.withValues(alpha: i < c.wordsSpoken ? 1 : .32)),
-                      ),
-                  ],
+              // Keeps the sentence on screen on small phones and with large text.
+              _KeepInView(
+                key: ValueKey(c.book.cursor),
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      for (final (i, word) in words.indexed)
+                        TextSpan(
+                          text: '$word ',
+                          style: TextStyle(
+                            color: Palette.onA.withValues(alpha: i < c.wordsSpoken ? 1 : unread),
+                          ),
+                        ),
+                    ],
+                  ),
+                  style: txt(short ? 30 : 38, weight: 600, height: 1.14, spacing: -.76),
                 ),
-                style: txt(38, weight: 600, height: 1.14, spacing: -.76),
               ),
             ],
           ),
@@ -137,6 +147,28 @@ class ReadView extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Scrolls [child] into view when it first appears.
+class _KeepInView extends StatefulWidget {
+  const _KeepInView({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_KeepInView> createState() => _KeepInViewState();
+}
+
+class _KeepInViewState extends State<_KeepInView> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The four pipeline stages. The chosen one is filled and steps out to the right.

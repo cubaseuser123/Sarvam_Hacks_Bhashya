@@ -30,6 +30,11 @@ class WordsSpoken extends VoiceEvent {
   final int count;
 }
 
+/// The whole sentence has been read; the next one can start.
+class SentenceDone extends VoiceEvent {
+  const SentenceDone();
+}
+
 class Answered extends VoiceEvent {
   const Answered(this.question, this.answer, this.source, {this.fromWeb = false});
   final String question, answer, source;

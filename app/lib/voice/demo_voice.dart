@@ -5,9 +5,12 @@ import 'voice.dart';
 /// Stands in for live audio: makes no sound and hears nothing. Words light up on a
 /// timer and questions get the sample answers from the design.
 class DemoVoice implements VoiceSession {
-  final _events = StreamController<VoiceEvent>.broadcast(sync: true);
+  final _events = StreamController<VoiceEvent>.broadcast();
   Timer? _words, _reply;
   int _total = 0, _spoken = 0, _ms = 200;
+
+  /// Ticks of silence before the next sentence.
+  static const _gap = 6;
 
   @override
   Stream<VoiceEvent> get events => _events.stream;
@@ -24,10 +27,12 @@ class DemoVoice implements VoiceSession {
   @override
   void resume() {
     _words?.cancel();
-    if (_spoken >= _total) return;
+    if (_spoken >= _total + _gap) return;
     _words = Timer.periodic(Duration(milliseconds: _ms), (timer) {
-      _events.add(WordsSpoken(++_spoken));
-      if (_spoken >= _total) timer.cancel();
+      if (++_spoken <= _total) _events.add(WordsSpoken(_spoken));
+      if (_spoken < _total + _gap) return;
+      timer.cancel();
+      _events.add(const SentenceDone());
     });
   }
 

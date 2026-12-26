@@ -44,67 +44,85 @@ class _MemoryScreenState extends State<MemoryScreen> {
           style: txt(16, color: pal.ink),
           child: SafeArea(
             bottom: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 12,
-                    children: [
-                      Text('Memory', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // Too short for header, cards and button together: scroll instead of squashing.
+                final short = box.maxHeight < 640 * MediaQuery.textScalerOf(context).scale(1);
+                final page = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 12,
                         children: [
-                          for (final MapEntry(key: kind, value: name) in _tabNames.entries)
-                            Semantics(
-                              selected: kind == widget.kind,
-                              child: Btn.pill(
-                                name,
-                                color: kind == widget.kind ? pal.ink : const Color(0x240A0E32),
-                                fg: kind == widget.kind ? Colors.white : pal.ink,
-                                onTap: () => widget.onKind(kind),
-                              ),
-                            ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Memory', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
+                          ),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              for (final MapEntry(key: kind, value: name) in _tabNames.entries)
+                                Semantics(
+                                  selected: kind == widget.kind,
+                                  child: Btn.pill(
+                                    name,
+                                    color: kind == widget.kind ? pal.ink : const Color(0x240A0E32),
+                                    fg: kind == widget.kind ? Colors.white : pal.ink,
+                                    onTap: () => widget.onKind(kind),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: items.isEmpty
-                      ? Center(child: Text('Nothing here yet.', style: txt(20)))
-                      : _stack(items, pal),
-                ),
-                if (items.length > 1)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Tap the card for the next one', textAlign: TextAlign.center, style: txt(14)),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Btn.cta(
-                    'Quiz me, 2 minutes',
-                    icon: Ph.mic,
-                    color: pal.a,
-                    fg: Palette.onA,
-                    onTap: saved.isEmpty
-                        ? () => say(context, 'Save something first, then quiz yourself')
-                        : () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(builder: (_) => RecallScreen(store: store)),
-                          ),
-                  ),
-                ),
-              ],
+                    ),
+                    _room(
+                      short,
+                      items.isEmpty
+                          ? Center(child: Text('Nothing here yet.', style: txt(20)))
+                          : _stack(items, pal),
+                    ),
+                    if (items.length > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'Tap the card for the next one',
+                          textAlign: TextAlign.center,
+                          style: txt(14),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Btn.cta(
+                        'Quiz me, 2 minutes',
+                        icon: Ph.mic,
+                        color: pal.a,
+                        fg: Palette.onA,
+                        onTap: saved.isEmpty
+                            ? () => say(context, 'Save something first, then quiz yourself')
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(builder: (_) => RecallScreen(store: store)),
+                              ),
+                      ),
+                    ),
+                  ],
+                );
+                return short ? SingleChildScrollView(child: page) : page;
+              },
             ),
           ),
         ),
       ),
     );
   }
+
+  Widget _room(bool short, Widget child) =>
+      short ? SizedBox(height: 360, child: child) : Expanded(child: child);
 
   /// The top card plus up to three behind it, drawn back to front.
   Widget _stack(List<MemoryItem> items, Palette pal) {
@@ -176,11 +194,17 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     children: [
                       Text(item.label, style: txt(16, weight: 700)),
                       Flexible(
-                        child: Text(
-                          item.text,
-                          maxLines: 5,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontFamily: 'Rozha', fontSize: 30, height: 1.1),
+                        child: LayoutBuilder(
+                          builder: (context, room) {
+                            final size = item.text.length > 80 ? 24.0 : 30.0;
+                            final line = MediaQuery.textScalerOf(context).scale(size) * 1.1;
+                            return Text(
+                              item.text,
+                              maxLines: (room.maxHeight / line).floor().clamp(1, 6),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontFamily: 'Rozha', fontSize: size, height: 1.1),
+                            );
+                          },
                         ),
                       ),
                       Text(item.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: txt(16)),

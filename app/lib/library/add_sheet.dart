@@ -11,7 +11,12 @@ import '../widgets.dart';
 String? linkTitle(String input) {
   final uri = Uri.tryParse(input.trim());
   if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) return null;
-  final last = uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+  String? last;
+  try {
+    last = uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull;
+  } on FormatException {
+    // Escapes that are not UTF-8: the host is enough for a title.
+  }
   return last == null ? uri.host : '${uri.host}: $last';
 }
 
@@ -47,6 +52,7 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
             final kind = file.name.toLowerCase().endsWith('.epub') ? 'EPUB' : 'PDF';
             // ponytail: only the name is kept; copy the file in when upload to the backend exists.
             store.addBook(file.name, '$kind, waiting to be processed');
+            await FilePicker.clearTemporaryFiles();
           } catch (error) {
             debugPrint('File picker failed: $error');
             if (context.mounted) say(context, 'Could not open that file');
@@ -96,6 +102,7 @@ class _LinkDialogState extends State<_LinkDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Paste a web link'),
       content: TextField(
         controller: _text,

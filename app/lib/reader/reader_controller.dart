@@ -29,7 +29,12 @@ class ReaderController extends ChangeNotifier {
   int wordsSpoken = 0;
   Answered? answer;
 
+  /// Set by the screen: with a screen reader on, an answer stays until it is left.
+  bool screenReader = false;
+
   String get sentence => sentences[book.cursor % sentences.length];
+  String get previous =>
+      book.cursor == 0 ? previousSentence : sentences[(book.cursor - 1) % sentences.length];
   double get _rate => switch (store.prefs.pace) {
     Pace.slow => .8,
     Pace.normal => 1,
@@ -51,7 +56,7 @@ class ReaderController extends ChangeNotifier {
     _autoReturn?.cancel();
     if (!playing) return;
     final wait = switch (view) {
-      ReaderView.answer => answerWait,
+      ReaderView.answer when !screenReader => answerWait,
       ReaderView.figure when busy => const Duration(seconds: 5),
       _ => null,
     };
@@ -121,7 +126,7 @@ class ReaderController extends ChangeNotifier {
     final a = answer;
     if (a == null) return;
     store.remember(
-      MemoryItem(kind: MemoryKind.saved, text: a.question, note: 'Saved from your question', tag: ''),
+      MemoryItem(kind: MemoryKind.saved, text: a.answer, note: 'Saved from your question', tag: ''),
     );
   }
 
@@ -146,6 +151,10 @@ class ReaderController extends ChangeNotifier {
     switch (event) {
       case WordsSpoken(:final count):
         wordsSpoken = count;
+      case SentenceDone():
+        if (view != ReaderView.read || !playing) return;
+        store.moveCursor(book, book.cursor + 1);
+        _readSentence();
       case Answered():
         answer = event;
         view = ReaderView.answer;

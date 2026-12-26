@@ -58,6 +58,14 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # Font licences travel with the app.
+  assets:
+    - assets/fonts/OFL-bricolage.txt
+    - assets/fonts/OFL-devanagari.txt
+    - assets/fonts/OFL-jetbrains.txt
+    - assets/fonts/OFL-rozha.txt
+    - assets/fonts/LICENSE-phosphor.txt
+
   fonts:
     - family: Bricolage
       fonts:

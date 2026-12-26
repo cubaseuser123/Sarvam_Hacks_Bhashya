@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder mark until the app has a name: a voice, over the marigold diamond. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFF6E6" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M30,44 V58 M42,37 V65 M54,30 V72 M66,40 V62 M78,46 V56" />
+    <path android:fillColor="#FFD04A" android:pathData="M54,76 l5,5 l-5,5 l-5,-5 z" />
+</vector>

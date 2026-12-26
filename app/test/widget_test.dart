@@ -76,6 +76,21 @@ void main() {
     expect(store.current!.sample, isTrue);
   });
 
+  testWidgets('reading moves on by itself, but not while paused', (tester) async {
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester);
+    await tap(tester, find.text('Resume'));
+    await settle(tester, 8000);
+    final reached = store.current!.cursor;
+    expect(reached, greaterThan(0));
+    await tap(tester, find.byIcon(Ph.pause));
+    await settle(tester, 8000);
+    expect(store.current!.cursor, reached);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('busy figure returns by itself, but not while paused', (tester) async {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));

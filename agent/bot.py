@@ -1,0 +1,99 @@
+import asyncio
+import logging
+import os
+
+from dotenv import load_dotenv
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.services.sarvam.llm import SarvamLLMService
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+from pipecat.services.sarvam.tts import SarvamTTSService
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+from agent import get_adapter
+from agent.narrator import read_chapter
+
+load_dotenv()
+logger = logging.getLogger(__name__)
+
+VOICE_B_SPEAKER = "shubh_en_narration_gentle"
+SYSTEM_PROMPT = (
+    "You are Bhashya, a helpful reading companion. "
+    "Reply concisely in the same language the user speaks (English, Hindi, or Hinglish)."
+)
+
+
+async def run_bot(webrtc_connection):
+    api_key = os.getenv("SARVAM_API_KEY")
+    if not api_key:
+        logger.error("SARVAM_API_KEY missing; cannot start voice pipeline")
+        return
+
+    transport = SmallWebRTCTransport(
+        webrtc_connection=webrtc_connection,
+        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+    )
+    stt = SarvamRealtimeSTTService(
+        api_key=api_key,
+        endpointing="vad",
+        should_interrupt=True,
+        settings=SarvamRealtimeSTTService.Settings(
+            model="saaras:v4",
+            language=None,
+            stream_type="fast",
+        ),
+    )
+    llm = SarvamLLMService(
+        api_key=api_key,
+        settings=SarvamLLMService.Settings(
+            model="sarvam-105b-conversations",
+            system_instruction=SYSTEM_PROMPT,
+        ),
+    )
+    tts = SarvamTTSService(
+        api_key=api_key,
+        settings=SarvamTTSService.Settings(
+            model="bulbul:v4-flash",
+            voice=VOICE_B_SPEAKER,
+        ),
+    )
+
+    context = LLMContext()
+    context_aggregator = LLMContextAggregatorPair(context)
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            context_aggregator.user(),
+            llm,
+            tts,
+            transport.output(),
+            context_aggregator.assistant(),
+        ]
+    )
+    task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
+    reader_task = None
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport_obj, client):
+        nonlocal reader_task
+        adapter = get_adapter()
+        if adapter is not None:
+            reader_task = asyncio.create_task(read_chapter(task, adapter, api_key))
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport_obj, client):
+        if reader_task and not reader_task.done():
+            reader_task.cancel()
+        await task.cancel()
+
+    try:
+        # why: handle_sigint=False lets FastAPI/Uvicorn own Ctrl-C signal handling
+        await PipelineRunner(handle_sigint=False).run(task)
+    except Exception as exc:
+        logger.exception("Voice pipeline failed: %s", exc)

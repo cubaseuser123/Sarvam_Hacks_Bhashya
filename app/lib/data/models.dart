@@ -94,8 +94,8 @@ class MemoryItem {
 class Prefs {
   bool saveAlways = false;
 
-  /// Colour set: saffron, or peacock when true.
-  bool peacock = false;
+  /// Colour set: peacock, or saffron when true.
+  bool saffron = false;
   Mode mode = Mode.normal;
   Pace pace = Pace.normal;
   Depth depth = Depth.zoom0;
@@ -105,7 +105,7 @@ class Prefs {
 
   Map<String, Object> toJson() => {
     'save_always': saveAlways,
-    'peacock': peacock,
+    'saffron': saffron,
     'mode': mode.name,
     'pace': pace.name,
     'depth': depth.name,
@@ -115,7 +115,7 @@ class Prefs {
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
     ..saveAlways = j['save_always'] as bool
     // Missing in data saved by earlier builds.
-    ..peacock = j['peacock'] as bool? ?? false
+    ..saffron = j['saffron'] as bool? ?? false
     ..mode = Mode.values.byName(j['mode'] as String)
     ..pace = Pace.values.byName(j['pace'] as String)
     ..depth = Depth.values.byName(j['depth'] as String)

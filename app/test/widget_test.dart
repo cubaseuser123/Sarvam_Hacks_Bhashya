@@ -46,22 +46,22 @@ void main() {
   test('saved data survives a restart', () async {
     final first = await AppStore.load();
     first.addBook('notes.pdf', 'PDF, waiting to be processed');
-    first.updatePrefs((p) => p.peacock = true);
+    first.updatePrefs((p) => p.saffron = true);
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     await Future<void>.delayed(Duration.zero);
 
     final second = await AppStore.load();
     expect(second.books.first.title, 'notes.pdf');
-    expect(second.prefs.peacock, isTrue);
+    expect(second.prefs.saffron, isTrue);
     expect(second.memory.where((m) => m.text == 'a line'), hasLength(1));
   });
 
   test('preferences saved by an earlier build still load', () {
     final old = Prefs().toJson()
-      ..remove('peacock')
-      ..['warm'] = true;
-    expect(Prefs.fromJson(old).peacock, isFalse);
+      ..remove('saffron')
+      ..['peacock'] = false; // the old colour key is ignored
+    expect(Prefs.fromJson(old).saffron, isFalse);
   });
 
   test('only web links are accepted', () {
@@ -142,9 +142,9 @@ void main() {
 
       // Settings and chapters.
       await tap(tester, button('Reading settings'));
-      await tap(tester, find.text('Peacock'));
+      await tap(tester, find.text('Saffron'));
       await tap(tester, find.text('Step by step'));
-      expect(store.prefs.peacock, isTrue);
+      expect(store.prefs.saffron, isTrue);
       await tester.tap(find.bySemanticsLabel('Close'));
       await settle(tester);
       await tap(tester, find.text('Figure next'));

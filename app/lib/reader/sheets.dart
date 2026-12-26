@@ -137,7 +137,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
             p.depth,
             (p, v) => p.depth = v,
           ),
-          choice('Colours', {'Saffron': false, 'Peacock': true}, p.peacock, (p, v) => p.peacock = v),
+          choice('Colours', {'Peacock': false, 'Saffron': true}, p.saffron, (p, v) => p.saffron = v),
           Text('Or just say it: “read a bit slower”.', style: txt(13)),
         ],
       ),

@@ -1,0 +1,116 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../theme.dart';
+import 'models.dart';
+import 'seed.dart';
+
+/// All app data. The only place that touches local storage.
+class AppStore extends ChangeNotifier {
+  AppStore._(this._disk);
+
+  static const _key = 'bhashya_v1';
+  final SharedPreferencesAsync _disk;
+
+  List<Book> books = sampleBooks();
+  List<MemoryItem> memory = sampleMemory();
+  Prefs prefs = Prefs();
+  String? _lastBookId;
+
+  static Future<AppStore> load() async {
+    final store = AppStore._(SharedPreferencesAsync());
+    String? raw;
+    try {
+      raw = await store._disk.getString(_key);
+      if (raw == null) return store;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      final books = [for (final b in j['books'] as List) Book.fromJson(b as Map<String, dynamic>)];
+      final memory = [for (final m in j['memory'] as List) MemoryItem.fromJson(m as Map<String, dynamic>)];
+      final prefs = Prefs.fromJson(j['prefs'] as Map<String, dynamic>);
+      store
+        ..books = books
+        ..memory = memory
+        ..prefs = prefs
+        .._lastBookId = j['last_book_id'] as String?;
+    } catch (error) {
+      // Start fresh rather than fail to open, and keep the unreadable data.
+      debugPrint('Saved data could not be read: $error');
+      if (raw != null) await store._disk.setString('${_key}_unreadable', raw);
+    }
+    return store;
+  }
+
+  Palette get pal => prefs.warm ? Palette.warm : Palette.cool;
+
+  /// The book to resume: the last one opened, else the first that can be read.
+  Book? get current =>
+      books.where((b) => b.id == _lastBookId).firstOrNull ??
+      books.where((b) => b.sample).firstOrNull ??
+      books.firstOrNull;
+
+  List<MemoryItem> itemsOf(MemoryKind kind) => [
+    for (final m in memory)
+      if (m.kind == kind) m,
+  ];
+
+  void _changed() {
+    notifyListeners();
+    _disk.setString(
+      _key,
+      jsonEncode({
+        'books': [for (final b in books) b.toJson()],
+        'memory': [for (final m in memory) m.toJson()],
+        'prefs': prefs.toJson(),
+        'last_book_id': _lastBookId,
+      }),
+    );
+  }
+
+  void updatePrefs(void Function(Prefs) change) {
+    change(prefs);
+    _changed();
+  }
+
+  void openBook(Book book) {
+    _lastBookId = book.id;
+    _changed();
+  }
+
+  void addBook(String title, String detail) {
+    books.insert(0, Book(id: '${DateTime.now().microsecondsSinceEpoch}', title: title, detail: detail));
+    _changed();
+  }
+
+  void removeBook(Book book) {
+    books.remove(book);
+    _changed();
+  }
+
+  /// Brings back any sample book that was removed and returns the first one.
+  Book addSamples() {
+    final have = {for (final b in books) b.id};
+    books.addAll(sampleBooks().where((b) => !have.contains(b.id)));
+    _changed();
+    return books.firstWhere((b) => b.sample);
+  }
+
+  void moveCursor(Book book, int cursor) {
+    if (cursor > book.cursor) book.progress = (book.progress + .01).clamp(0, 1).toDouble();
+    book.cursor = cursor;
+    _changed();
+  }
+
+  /// Newest first. The same text is not stored twice in a list.
+  void remember(MemoryItem item) {
+    if (memory.any((m) => m.kind == item.kind && m.text == item.text)) return;
+    memory.insert(0, item);
+    _changed();
+  }
+
+  void grade(MemoryItem item, Mastery mastery) {
+    item.mastery = mastery;
+    _changed();
+  }
+}

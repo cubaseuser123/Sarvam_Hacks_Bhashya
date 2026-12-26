@@ -16,14 +16,17 @@ class LibraryScreen extends StatelessWidget {
   void _add(BuildContext context) => showAddSheet(context, store, openBook);
 
   Future<void> _remove(BuildContext context, Book book) async {
+    final pal = store.pal;
     final yes = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove this book?'),
-        content: Text(book.title),
+      barrierColor: pal.ink.withValues(alpha: .6),
+      builder: (context) => AppDialog(
+        pal: pal,
+        title: 'Remove this book?',
+        body: Text(book.title, style: txt(18)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+          Btn.pill('Keep', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context, false)),
+          Btn.pill('Remove', color: pal.a, fg: Palette.onA, onTap: () => Navigator.pop(context, true)),
         ],
       ),
     );
@@ -73,6 +76,8 @@ class LibraryScreen extends StatelessWidget {
       child: ColoredBox(
         color: pal.paper,
         child: ListView(
+          // Keeps the scroll position while the other tab is on screen.
+          key: const PageStorageKey('library'),
           padding: EdgeInsets.zero,
           children: [
             Container(
@@ -88,7 +93,7 @@ class LibraryScreen extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Expanded(child: Text('Your books', style: txt(18, weight: 700))),
+                        Expanded(child: Text('Bhashya', style: txt(26, weight: 800))),
                         Btn.icon(
                           Ph.plus,
                           label: 'Add a book',
@@ -106,10 +111,10 @@ class LibraryScreen extends StatelessWidget {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: txt(
-                          current.title.length > 30 ? 40 : 62,
+                          current.title.length > 30 ? 30 : 42,
                           weight: 800,
                           height: .98,
-                          spacing: -1.5,
+                          spacing: -.8,
                         ),
                       ),
                     ),
@@ -144,7 +149,7 @@ class LibraryScreen extends StatelessWidget {
             ),
             for (final (i, book) in others.indexed)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
                 child: Btn(
                   radius: 28,
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),

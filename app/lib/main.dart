@@ -5,6 +5,7 @@ import 'data/store.dart';
 import 'library/library_screen.dart';
 import 'memory/memory_screen.dart';
 import 'reader/reader_screen.dart';
+import 'theme.dart';
 import 'voice/demo_voice.dart';
 import 'widgets.dart';
 
@@ -26,10 +27,7 @@ class BhashyaApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         // ponytail: large system fonts are capped; lift once every screen is checked above this.
         builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: child!),
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: store.pal.a),
-          fontFamily: 'Bricolage',
-        ),
+        theme: appTheme(store.pal),
         home: Home(store: store),
       ),
     );
@@ -48,6 +46,17 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int _tab = 0;
   MemoryKind _kind = MemoryKind.saved;
+  final _pages = PageController();
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  /// A tab press slides the same way a swipe does.
+  void _slideTo(int tab) =>
+      _pages.animateToPage(tab, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
 
   void _openBook(Book book) {
     final store = widget.store;
@@ -65,10 +74,10 @@ class _HomeState extends State<Home> {
           store: store,
           book: book,
           voice: voice,
-          openMissed: () => setState(() {
-            _tab = 1;
-            _kind = MemoryKind.missed;
-          }),
+          openMissed: () {
+            setState(() => _kind = MemoryKind.missed);
+            _pages.jumpToPage(1);
+          },
         ),
       ),
     );
@@ -82,15 +91,25 @@ class _HomeState extends State<Home> {
       builder: (context, _) => PopScope(
         canPop: _tab == 0,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) setState(() => _tab = 0);
+          if (!didPop) _slideTo(0);
         },
         child: Scaffold(
           backgroundColor: _tab == 0 && store.current == null ? store.pal.a : store.pal.paper,
-          body: _tab == 0
-              ? LibraryScreen(store: store, openBook: _openBook)
-              : MemoryScreen(store: store, kind: _kind, onKind: (kind) => setState(() => _kind = kind)),
+          body: PageView(
+            controller: _pages,
+            onPageChanged: (tab) => setState(() => _tab = tab),
+            children: [
+              LibraryScreen(store: store, openBook: _openBook),
+              MemoryScreen(
+                store: store,
+                kind: _kind,
+                onKind: (kind) => setState(() => _kind = kind),
+                active: _tab == 1,
+              ),
+            ],
+          ),
           bottomNavigationBar: SafeArea(
-            child: HomeTabs(pal: store.pal, index: _tab, onTab: (tab) => setState(() => _tab = tab)),
+            child: HomeTabs(pal: store.pal, index: _tab, onTab: _slideTo),
           ),
         ),
       ),

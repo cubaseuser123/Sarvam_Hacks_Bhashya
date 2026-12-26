@@ -182,21 +182,23 @@ class Fill extends StatelessWidget {
 
 /// A row of small marigold diamonds. [bleed] carries it past the parent's side padding.
 class DiamondEdge extends StatelessWidget {
-  const DiamondEdge({super.key, this.bleed = 0});
+  const DiamondEdge({super.key, this.bleed = 0, this.color = const Color(0xFFFFD25A)});
   final double bleed;
+  final Color color;
 
   @override
   Widget build(BuildContext context) =>
-      CustomPaint(size: const Size(double.infinity, 10), painter: _Diamonds(bleed));
+      CustomPaint(size: const Size(double.infinity, 10), painter: _Diamonds(bleed, color));
 }
 
 class _Diamonds extends CustomPainter {
-  const _Diamonds(this.bleed);
+  const _Diamonds(this.bleed, this.color);
   final double bleed;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xFFFFD25A);
+    final paint = Paint()..color = color;
     for (var x = 8 - bleed; x < size.width + bleed; x += 16) {
       canvas.drawPath(
         Path()..addPolygon([Offset(x, 1), Offset(x + 4, 5), Offset(x, 9), Offset(x - 4, 5)], true),
@@ -206,7 +208,7 @@ class _Diamonds extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Diamonds old) => old.bleed != bleed;
+  bool shouldRepaint(_Diamonds old) => old.bleed != bleed || old.color != color;
 }
 
 /// Bottom "Books / Memory" switch.
@@ -222,22 +224,83 @@ class HomeTabs extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(color: pal.ink, borderRadius: BorderRadius.circular(32)),
-      child: Row(
+      child: Stack(
         children: [
-          for (final (i, name) in const ['Books', 'Memory'].indexed)
-            Expanded(
-              child: Semantics(
-                selected: i == index,
-                child: Btn(
-                  onTap: () => onTab(i),
-                  height: 52,
-                  color: i == index ? pal.c : null,
-                  fg: i == index ? pal.ink : Colors.white,
-                  child: Text(name, style: txt(18, weight: 800)),
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
+              alignment: index == 0 ? Alignment.centerLeft : Alignment.centerRight,
+              child: FractionallySizedBox(
+                widthFactor: .5,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: pal.c, borderRadius: BorderRadius.circular(32)),
                 ),
               ),
             ),
+          ),
+          Row(
+            children: [
+              for (final (i, name) in const ['Books', 'Memory'].indexed)
+                Expanded(
+                  child: Semantics(
+                    selected: i == index,
+                    child: Btn(
+                      onTap: () => onTab(i),
+                      height: 52,
+                      fg: i == index ? pal.ink : Colors.white,
+                      child: Text(name, style: txt(18, weight: 800)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// A dialog in the app's style: cream, inked edge, diamonds under the title.
+class AppDialog extends StatelessWidget {
+  const AppDialog({
+    super.key,
+    required this.pal,
+    required this.title,
+    required this.body,
+    required this.actions,
+  });
+  final Palette pal;
+  final String title;
+  final Widget body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: pal.paper,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(32),
+        side: BorderSide(color: pal.ink, width: 3),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+        child: DefaultTextStyle(
+          style: txt(16, color: pal.ink),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              Text(title, style: txt(26, weight: 800, height: 1.1)),
+              DiamondEdge(color: pal.b),
+              body,
+              Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 8, children: actions),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -250,13 +313,17 @@ Future<void> showAppSheet(BuildContext context, AppStore store, String title, Wi
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
+    barrierColor: store.pal.ink.withValues(alpha: .6),
     // Rebuilt with the store so a palette change shows at once.
     builder: (context) => ListenableBuilder(
       listenable: store,
       builder: (context, _) => Material(
         color: store.pal.paper,
         clipBehavior: Clip.antiAlias,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
+          side: BorderSide(color: store.pal.ink, width: 3),
+        ),
         child: DefaultTextStyle(
           style: txt(16, color: store.pal.ink),
           child: Column(
@@ -272,12 +339,14 @@ Future<void> showAppSheet(BuildContext context, AppStore store, String title, Wi
                     Btn.icon(
                       Ph.close,
                       label: 'Close',
+                      color: store.pal.soft,
                       fg: store.pal.ink,
                       onTap: () => Navigator.pop(context),
                     ),
                   ],
                 ),
               ),
+              DiamondEdge(color: store.pal.b),
               Flexible(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.fromLTRB(22, 6, 22, 22 + MediaQuery.viewPaddingOf(context).bottom),
@@ -309,18 +378,36 @@ void say(BuildContext context, String message) {
     builder: (context) => Positioned(
       left: 16,
       right: 16,
-      bottom: 150,
+      bottom: 200,
       child: IgnorePointer(
         child: Center(
           child: Semantics(
             liveRegion: true,
             child: Material(
-              color: Colors.white,
+              color: Theme.of(context).colorScheme.inverseSurface,
               elevation: 6,
-              borderRadius: BorderRadius.circular(20),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+                side: const BorderSide(color: Color(0xFFFFD25A), width: 1.5),
+              ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                child: Text(message, style: txt(14, weight: 600, color: const Color(0xFF111111))),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 10,
+                  children: [
+                    Transform.rotate(
+                      angle: .785398,
+                      child: const ColoredBox(color: Color(0xFFFFD25A), child: SizedBox.square(dimension: 7)),
+                    ),
+                    Flexible(
+                      child: Text(
+                        message,
+                        style: txt(14, weight: 600, color: Theme.of(context).colorScheme.onInverseSurface),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

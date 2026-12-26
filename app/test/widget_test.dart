@@ -3,6 +3,7 @@ import 'package:bhashya/data/store.dart';
 import 'package:bhashya/icons.dart';
 import 'package:bhashya/library/add_sheet.dart';
 import 'package:bhashya/main.dart';
+import 'package:bhashya/memory/slate.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,7 +35,7 @@ void main() {
       'JetBrainsMono': 'jetbrains',
       'Phosphor': 'phosphor',
       'PhosphorFill': 'phosphor-fill',
-      'Rozha': 'rozha',
+      'Kalam': 'kalam',
     };
     for (final MapEntry(key: family, value: file) in fonts.entries) {
       await (FontLoader(family)..addFont(rootBundle.load('assets/fonts/$file.ttf'))).load();
@@ -74,6 +75,66 @@ void main() {
     final store = await AppStore.load();
     store.addBook('notes.pdf', 'PDF, waiting to be processed');
     expect(store.current!.sample, isTrue);
+  });
+
+  test('speed saved by an earlier build still loads', () {
+    final old = Prefs().toJson()..remove('speed');
+    expect(Prefs.fromJson({...old, 'pace': 'slow'}).speed, .75);
+    expect(Prefs.fromJson({...old, 'pace': 'fast'}).speed, 1.25);
+    expect(Prefs.fromJson(old).speed, 1);
+  });
+
+  testWidgets('swiping moves between tabs and sends a card to the bottom', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester);
+    await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Quiz me'), findsOneWidget);
+
+    final saved = store.itemsOf(MemoryKind.saved);
+    Finder slate(int i) => find.byWidgetPredicate((w) => w is Slate && w.item == saved[i] && w.written);
+    for (final (i, swipe) in const [Offset(-200, 0), Offset(200, 0), Offset(0, -200)].indexed) {
+      expect(slate(i), findsOneWidget);
+      await tester.drag(slate(i), swipe);
+      await settle(tester);
+      await settle(tester);
+    }
+    expect(slate(3), findsOneWidget);
+    // A downward pull springs back; a tap throws.
+    await tester.drag(slate(3), const Offset(0, 200));
+    await settle(tester);
+    await settle(tester);
+    expect(slate(3), findsOneWidget);
+    await tester.tap(slate(3));
+    await settle(tester);
+    await settle(tester);
+    expect(slate(0), findsOneWidget);
+    // The card swipes did not change tab.
+    expect(find.text('Quiz me'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the speed knob stops on the listed speeds', (tester) async {
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester);
+    await tap(tester, find.text('Resume'));
+    await tap(tester, find.byIcon(Ph.sliders));
+    await tester.ensureVisible(find.byType(Slider));
+    await tester.pump();
+    await tester.drag(find.byType(Slider), const Offset(600, 0));
+    await settle(tester);
+    expect(store.prefs.speed, 2);
+    await tester.drag(find.byType(Slider), const Offset(-900, 0));
+    await settle(tester);
+    expect(store.prefs.speed, .5);
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester, 9000);
   });
 
   testWidgets('reading moves on by itself, but not while paused', (tester) async {
@@ -173,7 +234,7 @@ void main() {
 
       // Memory and quiz.
       await tap(tester, find.text('Saved'));
-      await tap(tester, find.text('Quiz me, 2 minutes'));
+      await tap(tester, find.text('Quiz me'));
       expect(find.text('Question 1 of 4'), findsOneWidget);
       await tap(tester, button('Done answering'));
       expect(find.text('Almost there'), findsOneWidget);

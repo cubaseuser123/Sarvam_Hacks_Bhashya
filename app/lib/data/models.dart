@@ -2,7 +2,8 @@
 
 enum Mastery { untested, solid, shaky, revisit }
 
-enum Pace { slow, normal, fast }
+/// The reading speeds on offer. The backend still takes only slow, normal and fast.
+const speeds = [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 enum Mode { normal, busy }
 
@@ -97,7 +98,7 @@ class Prefs {
   /// Colour set: peacock, or saffron when true.
   bool saffron = false;
   Mode mode = Mode.normal;
-  Pace pace = Pace.normal;
+  double speed = 1;
   Depth depth = Depth.zoom0;
 
   /// en-IN, hi-IN or hi-Latn (Hinglish).
@@ -107,7 +108,7 @@ class Prefs {
     'save_always': saveAlways,
     'saffron': saffron,
     'mode': mode.name,
-    'pace': pace.name,
+    'speed': speed,
     'depth': depth.name,
     'language': language,
   };
@@ -117,7 +118,14 @@ class Prefs {
     // Missing in data saved by earlier builds.
     ..saffron = j['saffron'] as bool? ?? false
     ..mode = Mode.values.byName(j['mode'] as String)
-    ..pace = Pace.values.byName(j['pace'] as String)
+    // Earlier builds saved a named pace.
+    ..speed =
+        (j['speed'] as num?)?.toDouble() ??
+        switch (j['pace']) {
+          'slow' => .75,
+          'fast' => 1.25,
+          _ => 1,
+        }
     ..depth = Depth.values.byName(j['depth'] as String)
     ..language = j['language'] as String;
 }

@@ -46,3 +46,16 @@ TextStyle txt(double size, {int weight = 400, double height = 1.4, Color? color,
     ],
   );
 }
+
+/// Material parts the app does not draw itself (dialogs, cursor, barriers) take these colours.
+ThemeData appTheme(Palette pal) => ThemeData(
+  colorScheme: ColorScheme.fromSeed(seedColor: pal.a).copyWith(
+    primary: pal.a,
+    onPrimary: Palette.onA,
+    surface: pal.paper,
+    onSurface: pal.ink,
+    inverseSurface: pal.ink,
+    onInverseSurface: Palette.onA,
+  ),
+  fontFamily: 'Bricolage',
+);

@@ -60,7 +60,11 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
         }),
         line(Ph.link, 'Paste a web link', () async {
           Navigator.pop(sheet);
-          final title = await showDialog<String>(context: context, builder: (_) => const _LinkDialog());
+          final title = await showDialog<String>(
+            context: context,
+            barrierColor: pal.ink.withValues(alpha: .6),
+            builder: (_) => _LinkDialog(pal),
+          );
           if (title != null) store.addBook(title, 'Web link, waiting to be processed');
         }),
         line(Ph.books, 'Try a sample book', () {
@@ -74,7 +78,8 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
 }
 
 class _LinkDialog extends StatefulWidget {
-  const _LinkDialog();
+  const _LinkDialog(this.pal);
+  final Palette pal;
 
   @override
   State<_LinkDialog> createState() => _LinkDialogState();
@@ -101,19 +106,35 @@ class _LinkDialogState extends State<_LinkDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Paste a web link'),
-      content: TextField(
+    final pal = widget.pal;
+    OutlineInputBorder edge(Color color) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(20),
+      borderSide: BorderSide(color: color, width: 2),
+    );
+    return AppDialog(
+      pal: pal,
+      title: 'Paste a web link',
+      body: TextField(
         controller: _text,
         autofocus: true,
         keyboardType: TextInputType.url,
-        decoration: InputDecoration(hintText: 'https://', errorText: _error, errorMaxLines: 2),
+        style: txt(16, color: pal.ink),
+        decoration: InputDecoration(
+          hintText: 'https://',
+          errorText: _error,
+          errorMaxLines: 2,
+          filled: true,
+          fillColor: pal.soft,
+          enabledBorder: edge(pal.soft),
+          focusedBorder: edge(pal.ink),
+          errorBorder: edge(Theme.of(context).colorScheme.error),
+          focusedErrorBorder: edge(Theme.of(context).colorScheme.error),
+        ),
         onSubmitted: (_) => _submit(),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        TextButton(onPressed: _submit, child: const Text('Add')),
+        Btn.pill('Cancel', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context)),
+        Btn.pill('Add', color: pal.a, fg: Palette.onA, onTap: _submit),
       ],
     );
   }

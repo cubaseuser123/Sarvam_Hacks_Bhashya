@@ -63,7 +63,7 @@ flutter:
     - assets/fonts/OFL-bricolage.txt
     - assets/fonts/OFL-devanagari.txt
     - assets/fonts/OFL-jetbrains.txt
-    - assets/fonts/OFL-rozha.txt
+    - assets/fonts/OFL-kalam.txt
     - assets/fonts/LICENSE-phosphor.txt
 
   fonts:
@@ -76,9 +76,9 @@ flutter:
     - family: JetBrainsMono
       fonts:
         - asset: assets/fonts/jetbrains.ttf
-    - family: Rozha
+    - family: Kalam
       fonts:
-        - asset: assets/fonts/rozha.ttf
+        - asset: assets/fonts/kalam.ttf
     - family: Phosphor
       fonts:
         - asset: assets/fonts/phosphor.ttf

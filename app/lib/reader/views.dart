@@ -127,11 +127,6 @@ class ReadView extends StatelessWidget {
             ],
           ),
         ),
-        if (c.busy)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text('Busy mode: no questions, keeps reading.', style: txt(14)),
-          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Row(

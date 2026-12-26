@@ -35,15 +35,10 @@ class ReaderController extends ChangeNotifier {
   String get sentence => sentences[book.cursor % sentences.length];
   String get previous =>
       book.cursor == 0 ? previousSentence : sentences[(book.cursor - 1) % sentences.length];
-  double get _rate => switch (store.prefs.pace) {
-    Pace.slow => .8,
-    Pace.normal => 1,
-    Pace.fast => 1.25,
-  };
   bool get busy => store.prefs.mode == Mode.busy;
 
   void _readSentence() {
-    voice.read(sentence, _rate);
+    voice.read(sentence, store.prefs.speed);
     if (!playing) voice.pause();
   }
 

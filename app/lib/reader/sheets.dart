@@ -125,12 +125,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
           // ponytail: stored only; per-book overrides arrive with the backend's preferences.
           choice('Save for', {'This book': false, 'Always': true}, p.saveAlways, (p, v) => p.saveAlways = v),
           choice('Mode', {'Normal': Mode.normal, 'Busy': Mode.busy}, p.mode, (p, v) => p.mode = v),
-          choice(
-            'Speed',
-            {'0.8x': Pace.slow, '1x': Pace.normal, '1.25x': Pace.fast},
-            p.pace,
-            (p, v) => p.pace = v,
-          ),
+          _SpeedSlider(c: c),
           choice(
             'Diagrams',
             {'Overview': Depth.zoom0, 'Step by step': Depth.zoom1},
@@ -143,4 +138,76 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
       ),
     );
   });
+}
+
+/// A knob that stops only on the listed speeds.
+class _SpeedSlider extends StatelessWidget {
+  const _SpeedSlider({required this.c});
+  final ReaderController c;
+
+  static String _name(double speed) => '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = c.store.pal;
+    final speed = c.store.prefs.speed;
+    final at = speeds.indexOf(speed).clamp(0, speeds.length - 1);
+    // Half the knob's reach: the ends of the track, and the outer labels, sit this far in.
+    const inset = 20.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Speed: ${_name(speed)}', style: txt(14, weight: 700)),
+        SliderTheme(
+          data: SliderThemeData(
+            trackHeight: 10,
+            activeTrackColor: pal.a,
+            inactiveTrackColor: pal.soft,
+            activeTickMarkColor: Palette.onA,
+            inactiveTickMarkColor: pal.ink,
+            thumbColor: pal.a,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 14),
+            overlayColor: pal.a.withValues(alpha: .16),
+            padding: const EdgeInsets.symmetric(horizontal: inset, vertical: 14),
+          ),
+          child: Slider(
+            value: at.toDouble(),
+            max: speeds.length - 1,
+            divisions: speeds.length - 1,
+            semanticFormatterCallback: (v) => _name(speeds[v.round()]),
+            onChanged: (v) => c.store.updatePrefs((p) => p.speed = speeds[v.round()]),
+            // Restart the sentence once, when the knob is let go.
+            onChangeEnd: (_) => c.refresh(),
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, box) {
+            const width = 38.0;
+            final step = (box.maxWidth - 2 * inset) / (speeds.length - 1);
+            return SizedBox(
+              height: MediaQuery.textScalerOf(context).scale(12) * 1.5,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  for (final (i, value) in speeds.indexed)
+                    Positioned(
+                      left: inset + step * i - width / 2,
+                      width: width,
+                      child: Text(
+                        '${value == value.roundToDouble() ? value.toInt() : value}',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.visible,
+                        style: txt(12, weight: i == at ? 800 : 400),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
 }

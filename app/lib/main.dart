@@ -48,6 +48,7 @@ class _HomeState extends State<Home> {
   int _tab = 0;
   MemoryKind _kind = MemoryKind.saved;
   final _pages = PageController();
+  var _introDone = false;
 
   @override
   void dispose() {
@@ -102,7 +103,13 @@ class _HomeState extends State<Home> {
             controller: _pages,
             onPageChanged: (tab) => setState(() => _tab = tab),
             children: [
-              HomeScreen(store: store, openBook: _openBook, onLibrary: () => _slideTo(1)),
+              HomeScreen(
+                store: store,
+                openBook: _openBook,
+                onLibrary: () => _slideTo(1),
+                intro: !_introDone,
+                onIntroDone: () => _introDone = true,
+              ),
               LibraryScreen(store: store, openBook: _openBook),
               MemoryScreen(
                 store: store,

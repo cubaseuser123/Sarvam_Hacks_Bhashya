@@ -96,6 +96,9 @@ class MemoryItem {
 }
 
 class Prefs {
+  /// The name shown on Home and Profile. There are no accounts yet.
+  String name = 'User';
+
   bool saveAlways = false;
 
   Colours colours = Colours.royal;
@@ -107,6 +110,7 @@ class Prefs {
   String language = 'en-IN';
 
   Map<String, Object> toJson() => {
+    'name': name,
     'save_always': saveAlways,
     'colours': colours.name,
     'mode': mode.name,
@@ -116,6 +120,7 @@ class Prefs {
   };
 
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
+    ..name = j['name'] as String? ?? 'User'
     ..saveAlways = j['save_always'] as bool
     // Missing in data saved by earlier builds.
     ..colours = Colours.values.asNameMap()[j['colours']] ?? Colours.royal

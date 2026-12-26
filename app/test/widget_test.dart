@@ -61,8 +61,10 @@ void main() {
   test('preferences saved by an earlier build still load', () {
     final old = Prefs().toJson()
       ..remove('colours')
-      ..['saffron'] = true; // the old colour key is ignored
+      ..remove('name')
+      ..['saffron'] = true; // the old colour key and the missing name are ignored
     expect(Prefs.fromJson(old).colours, Colours.royal);
+    expect(Prefs.fromJson(old).name, 'User');
   });
 
   test('only web links are accepted', () {
@@ -119,6 +121,99 @@ void main() {
     expect(slate(0), findsOneWidget);
     // The card swipes did not change tab.
     expect(find.text('Quiz me'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('home slides the play button in, then loads the shelf from skeletons', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await tester.pump();
+    // Starts on the left: 0% and no cards below yet.
+    expect(find.text('0% read'), findsOneWidget);
+    expect(find.byKey(const PageStorageKey('previous-shelf')), findsNothing);
+    expect(find.byKey(const ValueKey('skeleton-shelf')), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('20% read'), findsOneWidget);
+    expect(find.byKey(const ValueKey('skeleton-shelf')), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    expect(find.text('40% read'), findsOneWidget);
+    expect(find.byKey(const ValueKey('skeleton-shelf')), findsOneWidget);
+    expect(find.byKey(const PageStorageKey('previous-shelf')), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.byKey(const PageStorageKey('previous-shelf')), findsOneWidget);
+    expect(find.byKey(const ValueKey('skeleton-shelf')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a sideways shelf scroll does not move the page on return', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester);
+    await settle(tester);
+    double page() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(of: find.byKey(const PageStorageKey('home')), matching: find.byType(Scrollable))
+              .first,
+        )
+        .position
+        .pixels;
+    await tester.drag(find.text('Pick up where you left off?'), const Offset(0, -400));
+    await settle(tester);
+    final before = page();
+    await tester.drag(find.byKey(const PageStorageKey('previous-shelf')), const Offset(-90, 0));
+    await settle(tester);
+    await tap(tester, find.text('Memory'));
+    await settle(tester);
+    await tap(tester, find.text('Home'));
+    await settle(tester);
+    expect(page(), before);
+  });
+
+  testWidgets('greeting opens Profile; name and settings live there', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = await AppStore.load();
+    await tester.pumpWidget(BhashyaApp(store: store));
+    await settle(tester);
+
+    // Hello User opens Profile.
+    await tap(tester, find.textContaining('Hello'));
+    await settle(tester);
+    expect(find.text('Saved lines'), findsOneWidget);
+
+    // The Profile row shows the name; tapping it asks for a new one.
+    await tap(tester, find.text('User'));
+    await tester.enterText(find.byType(TextField), 'Aarav');
+    await tester.pump();
+    await tap(tester, find.text('Save'));
+    expect(store.prefs.name, 'Aarav');
+    expect(find.text('Aarav'), findsOneWidget);
+
+    // Settings opens on its own page with the current settings.
+    await tap(tester, find.text('Settings'));
+    expect(find.text('Save for'), findsOneWidget);
+    expect(find.text('Diagrams'), findsOneWidget);
+    await tap(tester, find.text('Peacock'));
+    expect(store.prefs.colours, Colours.peacock);
+
+    await tap(tester, find.byIcon(Ph.arrowLeft));
+    await tap(tester, find.byIcon(Ph.arrowLeft));
+    expect(find.textContaining('Hello Aarav'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -8,10 +8,20 @@ import '../reader/sheets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-/// What is on this phone, and how books are read. There are no accounts yet.
+/// What is on this phone, the name shown on Home, and a way into reading settings.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.store});
   final AppStore store;
+
+  Future<void> _editName(BuildContext context) async {
+    final pal = store.pal;
+    final name = await showDialog<String>(
+      context: context,
+      barrierColor: pal.deep.withValues(alpha: .7),
+      builder: (_) => _NameDialog(pal: pal, initial: store.prefs.name),
+    );
+    if (name != null) store.updatePrefs((p) => p.name = name);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -19,12 +29,12 @@ class ProfileScreen extends StatelessWidget {
       listenable: store,
       builder: (context, _) {
         final pal = store.pal;
-        final counts = {
-          'Books': store.books.length,
-          'Saved lines': store.itemsOf(MemoryKind.saved).length,
-          'Questions asked': store.itemsOf(MemoryKind.question).length,
-          'Missed parts': store.itemsOf(MemoryKind.missed).length,
-        };
+        final counts = [
+          ('Books', store.books.length),
+          ('Saved lines', store.itemsOf(MemoryKind.saved).length),
+          ('Questions asked', store.itemsOf(MemoryKind.question).length),
+          ('Missed parts', store.itemsOf(MemoryKind.missed).length),
+        ];
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: pal.overPaper,
           child: Scaffold(
@@ -48,28 +58,169 @@ class ProfileScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      decoration: BoxDecoration(color: pal.hero, borderRadius: BorderRadius.circular(28)),
-                      child: DefaultTextStyle(
-                        style: txt(18, color: pal.on(pal.hero)),
-                        child: Column(
-                          children: [
-                            for (final MapEntry(key: name, value: count) in counts.entries)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                child: Row(
-                                  children: [
-                                    Expanded(child: Text(name)),
-                                    Text('$count', style: txt(20, weight: 800)),
-                                  ],
+                    Column(
+                      spacing: 12,
+                      children: [
+                        for (var i = 0; i < counts.length; i += 2)
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              spacing: 12,
+                              children: [
+                                Expanded(
+                                  child: _StatTile(pal: pal, label: counts[i].$1, count: counts[i].$2),
                                 ),
-                              ),
-                          ],
-                        ),
+                                Expanded(
+                                  child: _StatTile(
+                                    pal: pal,
+                                    label: counts[i + 1].$1,
+                                    count: counts[i + 1].$2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    _ProfileRow(
+                      pal: pal,
+                      icon: Ph.user,
+                      label: 'Profile',
+                      value: store.prefs.name,
+                      onTap: () => _editName(context),
+                    ),
+                    const SizedBox(height: 12),
+                    _ProfileRow(
+                      pal: pal,
+                      icon: Ph.sliders,
+                      label: 'Settings',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => SettingsScreen(store: store)),
                       ),
                     ),
-                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One count in the 2 x 2 status grid.
+class _StatTile extends StatelessWidget {
+  const _StatTile({required this.pal, required this.label, required this.count});
+  final Palette pal;
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: '$label: $count',
+      child: ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(color: pal.soft, borderRadius: BorderRadius.circular(24)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 2,
+            children: [
+              Text('$count', style: txt(32, weight: 800, height: 1.05, color: pal.a)),
+              Text(label, style: txt(14, weight: 600)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A tappable row: icon, label, and either a value or a chevron.
+class _ProfileRow extends StatelessWidget {
+  const _ProfileRow({
+    required this.pal,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.value,
+  });
+  final Palette pal;
+  final IconData icon;
+  final String label;
+  final String? value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Btn(
+      height: 60,
+      radius: 24,
+      color: pal.soft,
+      fg: pal.ink,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      onTap: onTap,
+      child: Row(
+        spacing: 12,
+        children: [
+          Icon(icon, size: 22),
+          Text(label, style: txt(16, weight: 700)),
+          Expanded(
+            child: Text(
+              value ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: txt(16, weight: 700, color: pal.a),
+            ),
+          ),
+          Transform.rotate(angle: -1.5707963, child: Icon(Ph.caretDown, size: 16)),
+        ],
+      ),
+    );
+  }
+}
+
+/// The reading settings on a page of their own, opened from Profile.
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final pal = store.pal;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: pal.overPaper,
+          child: Scaffold(
+            backgroundColor: pal.paper,
+            body: DefaultTextStyle(
+              style: txt(16, color: pal.ink),
+              child: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  children: [
+                    Row(
+                      spacing: 8,
+                      children: [
+                        Btn.icon(
+                          Ph.arrowLeft,
+                          label: 'Back',
+                          fg: pal.ink,
+                          onTap: () => Navigator.pop(context),
+                        ),
+                        Expanded(child: Text('Settings', style: txt(32, weight: 800))),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: SettingsForm(store: store),
@@ -81,6 +232,64 @@ class ProfileScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({required this.pal, required this.initial});
+  final Palette pal;
+  final String initial;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final _text = TextEditingController(text: widget.initial);
+
+  void _submit() {
+    final name = _text.text.trim();
+    Navigator.pop(context, name.isEmpty ? 'User' : name);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = widget.pal;
+    OutlineInputBorder edge(Color color) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(20),
+      borderSide: BorderSide(color: color, width: 2),
+    );
+    return AppDialog(
+      pal: pal,
+      title: 'Your name',
+      body: TextField(
+        controller: _text,
+        autofocus: true,
+        maxLength: 24,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        style: txt(16, color: pal.ink),
+        decoration: InputDecoration(
+          hintText: 'Name',
+          counterText: '',
+          filled: true,
+          fillColor: pal.soft,
+          enabledBorder: edge(pal.soft),
+          focusedBorder: edge(pal.edge),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        Btn.pill('Cancel', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context)),
+        Btn.pill('Save', color: pal.a, fg: pal.on(pal.a), onTap: _submit),
+      ],
     );
   }
 }

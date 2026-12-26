@@ -150,7 +150,12 @@ class SettingsForm extends StatelessWidget {
           ),
           choice(
             'Colours',
-            {'Royal': Colours.royal, 'Peacock': Colours.peacock, 'Saffron': Colours.saffron},
+            {
+              'Wood': Colours.wood,
+              'Royal': Colours.royal,
+              'Peacock': Colours.peacock,
+              'Saffron': Colours.saffron,
+            },
             p.colours,
             (p, v) => p.colours = v,
           ),

@@ -13,7 +13,7 @@ enum Depth { zoom0, zoom1 }
 enum MemoryKind { saved, question, missed }
 
 /// The colour sets on offer; the first is the default.
-enum Colours { royal, peacock, saffron }
+enum Colours { wood, royal, peacock, saffron }
 
 class Book {
   Book({
@@ -101,7 +101,7 @@ class Prefs {
 
   bool saveAlways = false;
 
-  Colours colours = Colours.royal;
+  Colours colours = Colours.wood;
   Mode mode = Mode.normal;
   double speed = 1;
   Depth depth = Depth.zoom0;
@@ -112,7 +112,7 @@ class Prefs {
   Map<String, Object> toJson() => {
     'name': name,
     'save_always': saveAlways,
-    'colours': colours.name,
+    'theme': colours.name,
     'mode': mode.name,
     'speed': speed,
     'depth': depth.name,
@@ -122,8 +122,8 @@ class Prefs {
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
     ..name = j['name'] as String? ?? 'User'
     ..saveAlways = j['save_always'] as bool
-    // Missing in data saved by earlier builds.
-    ..colours = Colours.values.asNameMap()[j['colours']] ?? Colours.royal
+    // A new key, so phones holding an earlier build's choice move to the new default once.
+    ..colours = Colours.values.asNameMap()[j['theme']] ?? Colours.wood
     ..mode = Mode.values.byName(j['mode'] as String)
     // Earlier builds saved a named pace.
     ..speed =

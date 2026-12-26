@@ -255,11 +255,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                 children: [
                                   // Fades in as the button clears it, so no clipped "d" peeks out at the start.
                                   Opacity(opacity: (t * 4).clamp(0.0, 1.0), child: Text('$percent% read')),
-                                  ClipRect(
+                                  ClipRRect(
                                     clipper: _Reveal(t),
                                     child: LinearProgressIndicator(
                                       value: book.progress,
                                       minHeight: 8,
+                                      borderRadius: BorderRadius.circular(4),
                                       color: accent,
                                       backgroundColor: fg.withValues(alpha: .2),
                                       semanticsLabel: 'Reading progress',
@@ -298,13 +299,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 }
 
-/// Clips the progress bar to the first [t] of its width.
-class _Reveal extends CustomClipper<Rect> {
+/// Clips the progress bar to the first [t] of its width, keeping that end rounded.
+class _Reveal extends CustomClipper<RRect> {
   const _Reveal(this.t);
   final double t;
 
   @override
-  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * t.clamp(0, 1), size.height);
+  RRect getClip(Size size) =>
+      RRect.fromLTRBR(0, 0, size.width * t.clamp(0, 1), size.height, Radius.circular(size.height / 2));
 
   @override
   bool shouldReclip(_Reveal old) => old.t != t;
@@ -356,7 +358,7 @@ class _SkeletonShelfState extends State<_SkeletonShelf> with SingleTickerProvide
           separatorBuilder: (_, _) => const SizedBox(width: 12),
           itemBuilder: (context, i) => Container(
             width: 132,
-            decoration: BoxDecoration(color: pal.soft, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(color: pal.soft, borderRadius: BorderRadius.circular(BookCover.radius)),
             child: Stack(
               children: [
                 Positioned(left: 10, top: 0, bottom: 0, width: 2, child: ColoredBox(color: line)),

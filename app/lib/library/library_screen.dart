@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,7 +13,7 @@ import 'add_sheet.dart';
 /// A book keeps its cover colour wherever it is shown.
 Color coverColor(AppStore store, Book book) {
   final pal = store.pal;
-  final colors = [pal.c, pal.d, pal.b, pal.e];
+  final colors = pal.covers ?? [pal.c, pal.d, pal.b, pal.e];
   return colors[store.books.indexOf(book) % colors.length];
 }
 
@@ -33,7 +35,7 @@ Future<void> confirmRemove(BuildContext context, AppStore store, Book book) asyn
   if (yes == true) store.removeBook(book);
 }
 
-/// An upright book: a spine crease and the title at the foot.
+/// An upright book with a spine crease. The title is at the foot, or at the top when [compact].
 class BookCover extends StatelessWidget {
   const BookCover({
     super.key,
@@ -43,16 +45,24 @@ class BookCover extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.percentOnly = false,
+    this.compact = false,
   });
+  static const radius = 6.0;
   final Book book;
-  final bool percentOnly;
+  final bool percentOnly, compact;
   final Color color, fg;
   final VoidCallback? onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
+    final title = Text(
+      book.title,
+      maxLines: compact ? 4 : 3,
+      overflow: TextOverflow.ellipsis,
+      style: txt(compact ? 13 : 18, weight: 800, height: 1.15),
+    );
     return Btn(
-      radius: 20,
+      radius: radius,
       color: color,
       fg: fg,
       padding: EdgeInsets.zero,
@@ -62,31 +72,30 @@ class BookCover extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           Positioned(
-            left: 10,
+            left: compact ? 6 : 10,
             top: 0,
             bottom: 0,
             width: 2,
             child: ColoredBox(color: fg.withValues(alpha: .18)),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(12, 10, 4, 8)
+                : const EdgeInsets.fromLTRB(20, 14, 12, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Spacer(),
-                Text(
-                  book.title,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: txt(18, weight: 800, height: 1.1),
-                ),
+                if (compact) Expanded(child: title) else ...[const Spacer(), title],
                 const SizedBox(height: 4),
-                Text(
-                  book.sample
-                      ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
-                      : 'Not ready yet',
-                  maxLines: 1,
-                  style: txt(13),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    book.sample
+                        ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
+                        : 'Not ready yet',
+                    maxLines: 1,
+                    style: txt(13),
+                  ),
                 ),
               ],
             ),
@@ -136,7 +145,67 @@ class EmptyLibrary extends StatelessWidget {
   }
 }
 
-/// Every book, two covers to a row, and the way to add one.
+/// One level of the bookcase: the books, the two side walls and the plank they stand on.
+class _ShelfRow extends StatelessWidget {
+  const _ShelfRow({required this.books, required this.columns, required this.top});
+  final List<Widget> books;
+  final int columns;
+
+  /// The first level also draws the top rail.
+  final bool top;
+
+  static const _wood = Color(0xFFA9713F);
+  static const _light = Color(0xFFCB955C);
+  static const _shade = Color(0xFF75492A);
+  static const _back = Color(0xFF93603A);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          color: _wood,
+          padding: EdgeInsets.fromLTRB(8, top ? 10 : 0, 8, 0),
+          child: DecoratedBox(
+            // Darker just under the plank above.
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [_shade, _back],
+                stops: [0, .3],
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 18, 10, 0),
+              child: Row(
+                spacing: 10,
+                children: [
+                  for (var i = 0; i < columns; i++)
+                    Expanded(child: AspectRatio(aspectRatio: .66, child: i < books.length ? books[i] : null)),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Container(
+          height: 14,
+          decoration: const BoxDecoration(
+            borderRadius: BorderRadius.all(Radius.circular(2)),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [_light, _light, _shade],
+              stops: [0, .45, 1],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Every book standing on a wooden shelf, and the way to add one.
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key, required this.store, required this.openBook});
   final AppStore store;
@@ -146,6 +215,11 @@ class LibraryScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (store.books.isEmpty) return EmptyLibrary(store: store, openBook: openBook);
     final pal = store.pal;
+    // Two to a level when the screen is narrow for its text size.
+    final narrow = MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) < 350;
+    final columns = narrow ? 2 : 3;
+    // Empty levels stay, so a few books still sit in a bookcase.
+    final levels = math.max(3, (store.books.length / columns).ceil());
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: pal.overPaper,
       child: ColoredBox(
@@ -184,21 +258,31 @@ class LibraryScreen extends StatelessWidget {
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverGrid.count(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: .74,
-                    children: [
-                      for (final book in store.books)
-                        BookCover(
-                          book: book,
-                          color: coverColor(store, book),
-                          fg: pal.on(coverColor(store, book)),
-                          onTap: () => openBook(book),
-                          onLongPress: () => confirmRemove(context, store, book),
-                        ),
-                    ],
+                  sliver: SliverList.builder(
+                    itemCount: levels,
+                    itemBuilder: (context, level) => _ShelfRow(
+                      top: level == 0,
+                      columns: columns,
+                      books: [
+                        for (final book in store.books.skip(level * columns).take(columns))
+                          DecoratedBox(
+                            decoration: const BoxDecoration(
+                              boxShadow: [
+                                BoxShadow(color: Color(0x73301A0A), blurRadius: 8, offset: Offset(3, 1)),
+                              ],
+                            ),
+                            child: BookCover(
+                              book: book,
+                              compact: true,
+                              percentOnly: true,
+                              color: coverColor(store, book),
+                              fg: pal.on(coverColor(store, book)),
+                              onTap: () => openBook(book),
+                              onLongPress: () => confirmRemove(context, store, book),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 SliverPadding(

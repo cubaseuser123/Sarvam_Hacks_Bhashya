@@ -60,10 +60,10 @@ void main() {
 
   test('preferences saved by an earlier build still load', () {
     final old = Prefs().toJson()
-      ..remove('colours')
+      ..remove('theme')
       ..remove('name')
-      ..['saffron'] = true; // the old colour key and the missing name are ignored
-    expect(Prefs.fromJson(old).colours, Colours.royal);
+      ..['colours'] = 'royal'; // the old colour key and the missing name are ignored
+    expect(Prefs.fromJson(old).colours, Colours.wood);
     expect(Prefs.fromJson(old).name, 'User');
   });
 

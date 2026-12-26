@@ -68,6 +68,9 @@ flutter:
     - family: JetBrainsMono
       fonts:
         - asset: assets/fonts/jetbrains.ttf
+    - family: Rozha
+      fonts:
+        - asset: assets/fonts/rozha.ttf
     - family: Phosphor
       fonts:
         - asset: assets/fonts/phosphor.ttf

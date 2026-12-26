@@ -51,7 +51,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       builder: (context, _) {
         final pal = widget.store.pal;
         final (background, foreground) = switch (c.view) {
-          ReaderView.read => (pal.a, Colors.white),
+          ReaderView.read => (pal.a, Palette.onA),
           ReaderView.figure || ReaderView.walk || ReaderView.code => (pal.b, pal.ink),
           ReaderView.listen || ReaderView.answer => (pal.c, pal.ink),
           ReaderView.web => (pal.d, pal.ink),

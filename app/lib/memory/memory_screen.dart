@@ -89,6 +89,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     'Quiz me, 2 minutes',
                     icon: Ph.mic,
                     color: pal.a,
+                    fg: Palette.onA,
                     onTap: saved.isEmpty
                         ? () => say(context, 'Save something first, then quiz yourself')
                         : () => Navigator.push(
@@ -147,34 +148,44 @@ class _MemoryScreenState extends State<MemoryScreen> {
         turns: depth == 0 ? 0 : (depth.isOdd ? 3 : -3) / 360,
         child: ExcludeSemantics(
           excluding: depth != 0,
-          child: Btn(
-            height: height,
-            radius: 32,
-            padding: const EdgeInsets.all(28),
-            align: Alignment.topLeft,
-            color: colors[index % colors.length],
-            fg: pal.ink,
-            onTap: () => setState(() => _card = (_card + 1) % items.length),
-            child: Opacity(
-              opacity: depth == 0 ? 1 : 0,
-              child: SizedBox(
-                height: height - 56,
-                width: double.infinity,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(item.label, style: txt(16, weight: 700)),
-                    Flexible(
-                      child: Text(
-                        item.text,
-                        maxLines: 5,
-                        overflow: TextOverflow.ellipsis,
-                        style: txt(30, weight: 800, height: 1.1),
+          // Two thin lines make the frame.
+          child: Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: colors[index % colors.length],
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: pal.ink, width: 2),
+            ),
+            child: Btn(
+              height: height - 8,
+              radius: 10,
+              side: BorderSide(color: pal.ink, width: 2),
+              padding: const EdgeInsets.all(28),
+              align: Alignment.topLeft,
+              color: colors[index % colors.length],
+              fg: pal.ink,
+              onTap: () => setState(() => _card = (_card + 1) % items.length),
+              child: Opacity(
+                opacity: depth == 0 ? 1 : 0,
+                child: SizedBox(
+                  height: height - 64,
+                  width: double.infinity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(item.label, style: txt(16, weight: 700)),
+                      Flexible(
+                        child: Text(
+                          item.text,
+                          maxLines: 5,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontFamily: 'Rozha', fontSize: 30, height: 1.1),
+                        ),
                       ),
-                    ),
-                    Text(item.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: txt(16)),
-                  ],
+                      Text(item.note, maxLines: 2, overflow: TextOverflow.ellipsis, style: txt(16)),
+                    ],
+                  ),
                 ),
               ),
             ),

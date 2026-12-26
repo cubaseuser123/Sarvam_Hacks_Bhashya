@@ -180,6 +180,35 @@ class Fill extends StatelessWidget {
   }
 }
 
+/// A row of small marigold diamonds. [bleed] carries it past the parent's side padding.
+class DiamondEdge extends StatelessWidget {
+  const DiamondEdge({super.key, this.bleed = 0});
+  final double bleed;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: const Size(double.infinity, 10), painter: _Diamonds(bleed));
+}
+
+class _Diamonds extends CustomPainter {
+  const _Diamonds(this.bleed);
+  final double bleed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = const Color(0xFFFFD25A);
+    for (var x = 8 - bleed; x < size.width + bleed; x += 16) {
+      canvas.drawPath(
+        Path()..addPolygon([Offset(x, 1), Offset(x + 4, 5), Offset(x, 9), Offset(x - 4, 5)], true),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Diamonds old) => old.bleed != bleed;
+}
+
 /// Bottom "Books / Memory" switch.
 class HomeTabs extends StatelessWidget {
   const HomeTabs({super.key, required this.pal, required this.index, required this.onTab});

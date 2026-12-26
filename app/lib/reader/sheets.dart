@@ -47,7 +47,7 @@ Future<void> showChapters(BuildContext context, ReaderController c, VoidCallback
             radius: 24,
             align: Alignment.centerLeft,
             color: i == 1 ? pal.a : pal.soft,
-            fg: i == 1 ? Colors.white : pal.ink,
+            fg: i == 1 ? Palette.onA : pal.ink,
             onTap: () {
               if (i != 1) return say(context, 'Only chapter 2 has sample text for now');
               Navigator.pop(sheet);
@@ -98,7 +98,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
                     radius: 22,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     color: entry.value == current ? pal.a : pal.soft,
-                    fg: entry.value == current ? Colors.white : pal.ink,
+                    fg: entry.value == current ? Palette.onA : pal.ink,
                     onTap: () {
                       store.updatePrefs((prefs) => set(prefs, entry.value));
                       c.refresh();
@@ -137,7 +137,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
             p.depth,
             (p, v) => p.depth = v,
           ),
-          choice('Colours', {'Cool': false, 'Warm': true}, p.warm, (p, v) => p.warm = v),
+          choice('Colours', {'Saffron': false, 'Peacock': true}, p.peacock, (p, v) => p.peacock = v),
           Text('Or just say it: “read a bit slower”.', style: txt(13)),
         ],
       ),

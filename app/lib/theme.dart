@@ -5,25 +5,28 @@ class Palette {
   const Palette(this.a, this.b, this.c, this.d, this.e, this.ink, this.paper, this.soft);
   final Color a, b, c, d, e, ink, paper, soft;
 
-  static const cool = Palette(
-    Color(0xFF2457FF),
-    Color(0xFF22D3EE),
-    Color(0xFF6DFBC6),
-    Color(0xFFCBB8FF),
-    Color(0xFF93C8FF),
-    Color(0xFF0A1247),
-    Color(0xFFF2F7FF),
-    Color(0xFFDBE8FF),
+  /// Text on [a], the author's colour.
+  static const onA = Color(0xFFFFF6E6);
+
+  static const saffron = Palette(
+    Color(0xFFC4381A),
+    Color(0xFFFFA62B),
+    Color(0xFFFFD04A),
+    Color(0xFFF7A1BD),
+    Color(0xFF8ED3BD),
+    Color(0xFF2A1446),
+    Color(0xFFFFF6E6),
+    Color(0xFFFFE6BD),
   );
-  static const warm = Palette(
-    Color(0xFFB8462F),
-    Color(0xFFEE7445),
-    Color(0xFFF6D268),
-    Color(0xFFF8B9A6),
-    Color(0xFFF3C692),
-    Color(0xFF2A130D),
-    Color(0xFFFDF6EE),
-    Color(0xFFF2E3D6),
+  static const peacock = Palette(
+    Color(0xFF0B5F78),
+    Color(0xFFFF9433),
+    Color(0xFFFFD04A),
+    Color(0xFFF7A1BD),
+    Color(0xFF8ED3BD),
+    Color(0xFF14213D),
+    Color(0xFFFFF6E6),
+    Color(0xFFFFE6BD),
   );
 }
 

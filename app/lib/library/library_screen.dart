@@ -43,7 +43,7 @@ class LibraryScreen extends StatelessWidget {
       child: ColoredBox(
         color: pal.a,
         child: DefaultTextStyle(
-          style: txt(16, color: Colors.white),
+          style: txt(16, color: Palette.onA),
           child: SafeArea(
             bottom: false,
             child: Fill(
@@ -76,13 +76,13 @@ class LibraryScreen extends StatelessWidget {
           padding: EdgeInsets.zero,
           children: [
             Container(
-              padding: EdgeInsets.fromLTRB(24, MediaQuery.paddingOf(context).top + 16, 24, 24),
+              padding: EdgeInsets.fromLTRB(24, MediaQuery.paddingOf(context).top + 16, 24, 12),
               decoration: BoxDecoration(
                 color: pal.a,
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(44)),
               ),
               child: DefaultTextStyle(
-                style: txt(16, color: Colors.white),
+                style: txt(16, color: Palette.onA),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -136,6 +136,8 @@ class LibraryScreen extends StatelessWidget {
                       fg: pal.ink,
                       onTap: () => openBook(current),
                     ),
+                    const SizedBox(height: 14),
+                    const DiamondEdge(bleed: 8),
                   ],
                 ),
               ),

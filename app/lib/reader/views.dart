@@ -91,7 +91,7 @@ class ReadView extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 8,
                 children: [
-                  Text(previousSentence, style: txt(20, color: Colors.white.withValues(alpha: .6))),
+                  Text(previousSentence, style: txt(20, color: Palette.onA.withValues(alpha: .8))),
                   Btn(
                     color: const Color(0x33FFFFFF),
                     radius: 14,
@@ -108,7 +108,7 @@ class ReadView extends StatelessWidget {
                     for (final (i, word) in words.indexed)
                       TextSpan(
                         text: '$word ',
-                        style: TextStyle(color: Colors.white.withValues(alpha: i < c.wordsSpoken ? 1 : .32)),
+                        style: TextStyle(color: Palette.onA.withValues(alpha: i < c.wordsSpoken ? 1 : .32)),
                       ),
                   ],
                 ),
@@ -127,7 +127,7 @@ class ReadView extends StatelessWidget {
           child: Row(
             spacing: 10,
             children: [
-              Eq(color: Colors.white, playing: c.playing),
+              Eq(color: Palette.onA, playing: c.playing),
               Expanded(child: Text('The author, word for word', style: txt(15, weight: 700, height: 1.2))),
               Btn.pill('Figure next', onTap: c.openFigure),
             ],

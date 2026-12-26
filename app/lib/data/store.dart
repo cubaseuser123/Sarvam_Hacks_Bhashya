@@ -42,7 +42,7 @@ class AppStore extends ChangeNotifier {
     return store;
   }
 
-  Palette get pal => prefs.warm ? Palette.warm : Palette.cool;
+  Palette get pal => prefs.peacock ? Palette.peacock : Palette.saffron;
 
   /// The book to resume: the last one opened, else the first that can be read.
   Book? get current =>

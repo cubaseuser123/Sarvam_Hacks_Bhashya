@@ -34,6 +34,7 @@ void main() {
       'JetBrainsMono': 'jetbrains',
       'Phosphor': 'phosphor',
       'PhosphorFill': 'phosphor-fill',
+      'Rozha': 'rozha',
     };
     for (final MapEntry(key: family, value: file) in fonts.entries) {
       await (FontLoader(family)..addFont(rootBundle.load('assets/fonts/$file.ttf'))).load();
@@ -45,15 +46,22 @@ void main() {
   test('saved data survives a restart', () async {
     final first = await AppStore.load();
     first.addBook('notes.pdf', 'PDF, waiting to be processed');
-    first.updatePrefs((p) => p.warm = true);
+    first.updatePrefs((p) => p.peacock = true);
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     await Future<void>.delayed(Duration.zero);
 
     final second = await AppStore.load();
     expect(second.books.first.title, 'notes.pdf');
-    expect(second.prefs.warm, isTrue);
+    expect(second.prefs.peacock, isTrue);
     expect(second.memory.where((m) => m.text == 'a line'), hasLength(1));
+  });
+
+  test('preferences saved by an earlier build still load', () {
+    final old = Prefs().toJson()
+      ..remove('peacock')
+      ..['warm'] = true;
+    expect(Prefs.fromJson(old).peacock, isFalse);
   });
 
   test('only web links are accepted', () {
@@ -134,9 +142,9 @@ void main() {
 
       // Settings and chapters.
       await tap(tester, button('Reading settings'));
-      await tap(tester, find.text('Warm'));
+      await tap(tester, find.text('Peacock'));
       await tap(tester, find.text('Step by step'));
-      expect(store.prefs.warm, isTrue);
+      expect(store.prefs.peacock, isTrue);
       await tester.tap(find.bySemanticsLabel('Close'));
       await settle(tester);
       await tap(tester, find.text('Figure next'));

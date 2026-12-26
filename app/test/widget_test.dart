@@ -91,9 +91,12 @@ void main() {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));
     await settle(tester);
-    await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
-    await settle(tester);
-    await settle(tester);
+    for (var i = 0; i < 2; i++) {
+      // Above the shelf, which keeps sideways swipes to itself.
+      await tester.flingFrom(const Offset(350, 90), const Offset(-300, 0), 1000);
+      await settle(tester);
+      await settle(tester);
+    }
     expect(find.text('Quiz me'), findsOneWidget);
 
     final saved = store.itemsOf(MemoryKind.saved);
@@ -244,7 +247,7 @@ void main() {
       await tap(tester, find.text('Questions'));
 
       // Library, adding a link, and the empty state.
-      await tap(tester, find.text('Books'));
+      await tap(tester, find.text('Library'));
       await tap(tester, button('Add a book'));
       await tap(tester, find.text('Paste a web link'));
       await tester.enterText(find.byType(TextField), 'https://example.com/post');

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'data/models.dart';
 import 'data/store.dart';
+import 'home/home_screen.dart';
 import 'library/library_screen.dart';
 import 'memory/memory_screen.dart';
 import 'reader/reader_screen.dart';
@@ -34,7 +35,7 @@ class BhashyaApp extends StatelessWidget {
   }
 }
 
-/// The two tabs: Books and Memory.
+/// The three tabs: Home, Library and Memory.
 class Home extends StatefulWidget {
   const Home({super.key, required this.store});
   final AppStore store;
@@ -76,7 +77,7 @@ class _HomeState extends State<Home> {
           voice: voice,
           openMissed: () {
             setState(() => _kind = MemoryKind.missed);
-            _pages.jumpToPage(1);
+            _pages.jumpToPage(2);
           },
         ),
       ),
@@ -94,19 +95,25 @@ class _HomeState extends State<Home> {
           if (!didPop) _slideTo(0);
         },
         child: Scaffold(
-          backgroundColor: _tab == 0 && store.current == null && !store.pal.dark
+          backgroundColor: _tab != 2 && store.current == null && !store.pal.dark
               ? store.pal.a
               : store.pal.paper,
           body: PageView(
             controller: _pages,
             onPageChanged: (tab) => setState(() => _tab = tab),
             children: [
+              HomeScreen(
+                store: store,
+                openBook: _openBook,
+                onLibrary: () => _slideTo(1),
+                onMemory: () => _slideTo(2),
+              ),
               LibraryScreen(store: store, openBook: _openBook),
               MemoryScreen(
                 store: store,
                 kind: _kind,
                 onKind: (kind) => setState(() => _kind = kind),
-                active: _tab == 1,
+                active: _tab == 2,
               ),
             ],
           ),

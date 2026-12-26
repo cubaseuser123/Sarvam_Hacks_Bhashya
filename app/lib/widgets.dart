@@ -211,7 +211,7 @@ class _Diamonds extends CustomPainter {
   bool shouldRepaint(_Diamonds old) => old.bleed != bleed || old.color != color;
 }
 
-/// Bottom "Books / Memory" switch.
+/// Bottom "Home / Library / Memory" switch.
 class HomeTabs extends StatelessWidget {
   const HomeTabs({super.key, required this.pal, required this.index, required this.onTab});
   final Palette pal;
@@ -235,9 +235,9 @@ class HomeTabs extends StatelessWidget {
             child: AnimatedAlign(
               duration: const Duration(milliseconds: 350),
               curve: Curves.easeOutCubic,
-              alignment: index == 0 ? Alignment.centerLeft : Alignment.centerRight,
+              alignment: Alignment(index - 1.0, 0),
               child: FractionallySizedBox(
-                widthFactor: .5,
+                widthFactor: 1 / 3,
                 heightFactor: 1,
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: _picked, borderRadius: BorderRadius.circular(32)),
@@ -247,15 +247,19 @@ class HomeTabs extends StatelessWidget {
           ),
           Row(
             children: [
-              for (final (i, name) in const ['Books', 'Memory'].indexed)
+              for (final (i, name) in const ['Home', 'Library', 'Memory'].indexed)
                 Expanded(
                   child: Semantics(
                     selected: i == index,
                     child: Btn(
                       onTap: () => onTab(i),
                       height: 52,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
                       fg: i == index ? pal.on(_picked) : (pal.dark ? pal.ink : pal.paper),
-                      child: Text(name, style: txt(18, weight: 800)),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(name, style: txt(18, weight: 800)),
+                      ),
                     ),
                   ),
                 ),

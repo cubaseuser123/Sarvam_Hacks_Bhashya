@@ -8,38 +8,100 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'add_sheet.dart';
 
-class LibraryScreen extends StatelessWidget {
-  const LibraryScreen({super.key, required this.store, required this.openBook});
-  final AppStore store;
-  final ValueChanged<Book> openBook;
+/// A book keeps its cover colour wherever it is shown. The dark set keeps to moss, beige and rosy.
+Color coverColor(AppStore store, Book book) {
+  final pal = store.pal;
+  final colors = pal.dark ? [pal.c, pal.d, pal.e] : [pal.c, pal.d, pal.b, pal.e];
+  return colors[store.books.indexOf(book) % colors.length];
+}
 
-  void _add(BuildContext context) => showAddSheet(context, store, openBook);
+Future<void> confirmRemove(BuildContext context, AppStore store, Book book) async {
+  final pal = store.pal;
+  final yes = await showDialog<bool>(
+    context: context,
+    barrierColor: pal.deep.withValues(alpha: .7),
+    builder: (context) => AppDialog(
+      pal: pal,
+      title: 'Remove this book?',
+      body: Text(book.title, style: txt(18)),
+      actions: [
+        Btn.pill('Keep', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context, false)),
+        Btn.pill('Remove', color: pal.a, fg: pal.on(pal.a), onTap: () => Navigator.pop(context, true)),
+      ],
+    ),
+  );
+  if (yes == true) store.removeBook(book);
+}
 
-  Future<void> _remove(BuildContext context, Book book) async {
-    final pal = store.pal;
-    final yes = await showDialog<bool>(
-      context: context,
-      barrierColor: pal.deep.withValues(alpha: .7),
-      builder: (context) => AppDialog(
-        pal: pal,
-        title: 'Remove this book?',
-        body: Text(book.title, style: txt(18)),
-        actions: [
-          Btn.pill('Keep', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(context, false)),
-          Btn.pill('Remove', color: pal.a, fg: pal.on(pal.a), onTap: () => Navigator.pop(context, true)),
-        ],
-      ),
-    );
-    if (yes == true) store.removeBook(book);
-  }
+/// An upright book: a spine crease, the diamond edge, and the title at the foot.
+class BookCover extends StatelessWidget {
+  const BookCover({
+    super.key,
+    required this.book,
+    required this.color,
+    required this.fg,
+    this.onTap,
+    this.onLongPress,
+  });
+  final Book book;
+  final Color color, fg;
+  final VoidCallback? onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
-    final current = store.current;
-    return current == null ? _empty(context) : _books(context, current);
+    return Btn(
+      radius: 20,
+      color: color,
+      fg: fg,
+      padding: EdgeInsets.zero,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            left: 10,
+            top: 0,
+            bottom: 0,
+            width: 2,
+            child: ColoredBox(color: fg.withValues(alpha: .18)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DiamondEdge(color: fg.withValues(alpha: .35)),
+                const Spacer(),
+                Text(
+                  book.title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: txt(18, weight: 800, height: 1.1),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  book.sample ? '${(book.progress * 100).round()}% read' : 'Not ready yet',
+                  maxLines: 1,
+                  style: txt(13),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
+}
 
-  Widget _empty(BuildContext context) {
+/// Shown on Home and Library when there is no book at all.
+class EmptyLibrary extends StatelessWidget {
+  const EmptyLibrary({super.key, required this.store, required this.openBook});
+  final AppStore store;
+  final ValueChanged<Book> openBook;
+
+  @override
+  Widget build(BuildContext context) {
     final pal = store.pal;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -60,7 +122,7 @@ class LibraryScreen extends StatelessWidget {
                   icon: Ph.plus,
                   color: pal.c,
                   fg: pal.on(pal.c),
-                  onTap: () => _add(context),
+                  onTap: () => showAddSheet(context, store, openBook),
                 ),
               ],
             ),
@@ -69,131 +131,82 @@ class LibraryScreen extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _books(BuildContext context, Book current) {
+/// Every book, two covers to a row, and the way to add one.
+class LibraryScreen extends StatelessWidget {
+  const LibraryScreen({super.key, required this.store, required this.openBook});
+  final AppStore store;
+  final ValueChanged<Book> openBook;
+
+  @override
+  Widget build(BuildContext context) {
+    if (store.books.isEmpty) return EmptyLibrary(store: store, openBook: openBook);
     final pal = store.pal;
-    final others = [
-      for (final b in store.books)
-        if (b != current) b,
-    ];
-    // Moss, beige and rosy in the dark set.
-    final colors = pal.dark ? [pal.c, pal.d, pal.e] : [pal.c, pal.d, pal.b, pal.e];
-    final onHero = pal.on(pal.hero);
-    final accent = pal.dark ? pal.e : pal.c;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: pal.overPaper,
       child: ColoredBox(
         color: pal.paper,
-        child: ListView(
-          // Keeps the scroll position while the other tab is on screen.
-          key: const PageStorageKey('library'),
-          padding: EdgeInsets.zero,
-          children: [
-            // Status bar icons follow this card until it scrolls away.
-            AnnotatedRegion<SystemUiOverlayStyle>(
-              value: pal.hero.computeLuminance() > .2
-                  ? SystemUiOverlayStyle.dark
-                  : SystemUiOverlayStyle.light,
-              child: Container(
-                padding: EdgeInsets.fromLTRB(24, MediaQuery.paddingOf(context).top + 16, 24, 12),
-                decoration: BoxDecoration(
-                  color: pal.hero,
-                  borderRadius: const BorderRadius.vertical(bottom: Radius.circular(44)),
+        child: DefaultTextStyle(
+          style: txt(16, color: pal.ink),
+          child: SafeArea(
+            bottom: false,
+            child: CustomScrollView(
+              // Keeps the scroll position while another tab is on screen.
+              key: const PageStorageKey('library'),
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text('Library', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
+                          ),
+                        ),
+                        Btn.icon(
+                          Ph.plus,
+                          label: 'Add a book',
+                          color: pal.a,
+                          fg: pal.on(pal.a),
+                          size: 56,
+                          onTap: () => showAddSheet(context, store, openBook),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                child: DefaultTextStyle(
-                  style: txt(16, color: onHero),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverGrid.count(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: .74,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text('Bhashya', style: txt(26, weight: 800))),
-                          Btn.icon(
-                            Ph.plus,
-                            label: 'Add a book',
-                            color: accent,
-                            fg: pal.on(accent),
-                            onTap: () => _add(context),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      GestureDetector(
-                        onLongPress: () => _remove(context, current),
-                        child: Text(
-                          current.title,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: txt(
-                            current.title.length > 30 ? 30 : 42,
-                            weight: 800,
-                            height: .98,
-                            spacing: -.8,
-                          ),
+                      for (final book in store.books)
+                        BookCover(
+                          book: book,
+                          color: coverColor(store, book),
+                          fg: pal.on(coverColor(store, book)),
+                          onTap: () => openBook(book),
+                          onLongPress: () => confirmRemove(context, store, book),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(current.detail),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(7),
-                          child: LinearProgressIndicator(
-                            value: current.progress,
-                            minHeight: 14,
-                            color: accent,
-                            backgroundColor: onHero.withValues(alpha: .2),
-                            semanticsLabel: 'Reading progress',
-                          ),
-                        ),
-                      ),
-                      Btn.cta(
-                        current.sample ? 'Resume' : 'Not ready yet',
-                        icon: current.sample ? Ph.play : null,
-                        size: 24,
-                        color: pal.dark ? accent : Palette.onA,
-                        fg: pal.dark ? pal.on(accent) : pal.deep,
-                        onTap: () => openBook(current),
-                      ),
-                      const SizedBox(height: 14),
-                      DiamondEdge(bleed: 8, color: pal.dark ? accent : const Color(0xFFFFD25A)),
                     ],
                   ),
                 ),
-              ),
-            ),
-            for (final (i, book) in others.indexed)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                child: Btn(
-                  radius: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-                  align: Alignment.centerLeft,
-                  color: colors[i % colors.length],
-                  fg: pal.on(colors[i % colors.length]),
-                  onTap: () => openBook(book),
-                  onLongPress: () => _remove(context, book),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(book.title, style: txt(28, weight: 800, height: 1.1)),
-                      Text(
-                        book.sample ? '${book.detail}, ${(book.progress * 100).round()}% read' : book.detail,
-                        style: txt(16),
-                      ),
-                    ],
+                SliverPadding(
+                  padding: const EdgeInsets.all(16),
+                  sliver: SliverToBoxAdapter(
+                    child: Text('Hold a book to remove it.', textAlign: TextAlign.center, style: txt(13)),
                   ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'Hold a book to remove it.',
-                textAlign: TextAlign.center,
-                style: txt(13, color: pal.ink),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

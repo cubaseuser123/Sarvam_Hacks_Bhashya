@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/seed.dart';
+import '../data/store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'reader_controller.dart';
@@ -77,9 +78,23 @@ Future<void> showChapters(BuildContext context, ReaderController c, VoidCallback
   );
 }
 
-Future<void> showSettings(BuildContext context, ReaderController c) {
-  return showAppSheet(context, c.store, 'Reading settings', (sheet) {
-    final store = c.store;
+Future<void> showSettings(BuildContext context, ReaderController c) => showAppSheet(
+  context,
+  c.store,
+  'Reading settings',
+  (_) => SettingsForm(store: c.store, onChanged: c.refresh),
+);
+
+/// How books are read and how the app looks. Used by the reader's sheet and by Profile.
+class SettingsForm extends StatelessWidget {
+  const SettingsForm({super.key, required this.store, this.onChanged});
+  final AppStore store;
+
+  /// Lets an open reader restart its sentence.
+  final VoidCallback? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
     final p = store.prefs;
     final pal = store.pal;
 
@@ -102,7 +117,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
                     fg: entry.value == current ? pal.on(pal.a) : pal.ink,
                     onTap: () {
                       store.updatePrefs((prefs) => set(prefs, entry.value));
-                      c.refresh();
+                      onChanged?.call();
                     },
                     child: Text(
                       entry.key,
@@ -126,7 +141,7 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
           // ponytail: stored only; per-book overrides arrive with the backend's preferences.
           choice('Save for', {'This book': false, 'Always': true}, p.saveAlways, (p, v) => p.saveAlways = v),
           choice('Mode', {'Normal': Mode.normal, 'Busy': Mode.busy}, p.mode, (p, v) => p.mode = v),
-          _SpeedSlider(c: c),
+          _SpeedSlider(store: store, onChanged: onChanged),
           choice(
             'Diagrams',
             {'Overview': Depth.zoom0, 'Step by step': Depth.zoom1},
@@ -143,20 +158,21 @@ Future<void> showSettings(BuildContext context, ReaderController c) {
         ],
       ),
     );
-  });
+  }
 }
 
 /// A knob that stops only on the listed speeds.
 class _SpeedSlider extends StatelessWidget {
-  const _SpeedSlider({required this.c});
-  final ReaderController c;
+  const _SpeedSlider({required this.store, this.onChanged});
+  final AppStore store;
+  final VoidCallback? onChanged;
 
   static String _name(double speed) => '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
 
   @override
   Widget build(BuildContext context) {
-    final pal = c.store.pal;
-    final speed = c.store.prefs.speed;
+    final pal = store.pal;
+    final speed = store.prefs.speed;
     final at = speeds.indexOf(speed).clamp(0, speeds.length - 1);
     // Half the knob's reach: the ends of the track, and the outer labels, sit this far in.
     const inset = 20.0;
@@ -181,9 +197,9 @@ class _SpeedSlider extends StatelessWidget {
             max: speeds.length - 1,
             divisions: speeds.length - 1,
             semanticFormatterCallback: (v) => _name(speeds[v.round()]),
-            onChanged: (v) => c.store.updatePrefs((p) => p.speed = speeds[v.round()]),
+            onChanged: (v) => store.updatePrefs((p) => p.speed = speeds[v.round()]),
             // Restart the sentence once, when the knob is let go.
-            onChangeEnd: (_) => c.refresh(),
+            onChangeEnd: (_) => onChanged?.call(),
           ),
         ),
         LayoutBuilder(

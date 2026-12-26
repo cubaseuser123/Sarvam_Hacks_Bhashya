@@ -7,6 +7,7 @@ abstract final class Ph {
   static const sliders = IconData(0xe434, fontFamily: 'Phosphor');
   static const repeat = IconData(0xe038, fontFamily: 'Phosphor');
   static const plus = IconData(0xe3d4, fontFamily: 'Phosphor');
+  static const user = IconData(0xe4c2, fontFamily: 'Phosphor');
   static const fileUp = IconData(0xe61e, fontFamily: 'Phosphor');
   static const link = IconData(0xe2e2, fontFamily: 'Phosphor');
   static const books = IconData(0xe758, fontFamily: 'Phosphor');

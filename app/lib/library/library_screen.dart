@@ -33,7 +33,7 @@ Future<void> confirmRemove(BuildContext context, AppStore store, Book book) asyn
   if (yes == true) store.removeBook(book);
 }
 
-/// An upright book: a spine crease, the diamond edge, and the title at the foot.
+/// An upright book: a spine crease and the title at the foot.
 class BookCover extends StatelessWidget {
   const BookCover({
     super.key,
@@ -73,7 +73,6 @@ class BookCover extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DiamondEdge(color: fg.withValues(alpha: .35)),
                 const Spacer(),
                 Text(
                   book.title,

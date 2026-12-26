@@ -136,11 +136,19 @@ void main() {
     expect(find.byKey(const PageStorageKey('previous-shelf')), findsNothing);
     expect(find.byKey(const ValueKey('skeleton-shelf')), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('20% read'), findsOneWidget);
+    // Still waiting on the left while the app opens.
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('0% read'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(); // the slide's first frame
+    await tester.pump(const Duration(milliseconds: 450));
+    // Part way along: more than nothing, less than the book's 40%.
+    final shown = tester.widget<Text>(find.textContaining('% read')).data!;
+    expect(int.parse(shown.split('%').first), inInclusiveRange(10, 30));
     expect(find.byKey(const ValueKey('skeleton-shelf')), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump();
     expect(find.text('40% read'), findsOneWidget);
@@ -161,8 +169,10 @@ void main() {
     addTearDown(tester.view.reset);
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));
-    await settle(tester);
-    await settle(tester);
+    // The opening wait, the slide and the skeletons, each needing its own frame.
+    for (var i = 0; i < 3; i++) {
+      await settle(tester);
+    }
     double page() => tester
         .state<ScrollableState>(
           find

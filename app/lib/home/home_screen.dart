@@ -38,7 +38,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   /// 0 = play button on the left, progress hidden; 1 = play button on the right, progress shown.
-  late final _slide = AnimationController(vsync: this, duration: const Duration(milliseconds: 600));
+  late final _slide = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
   Timer? _loading;
   var _phase = _LoadPhase.ready;
   var _started = false;
@@ -56,6 +56,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       return;
     }
     _phase = _LoadPhase.card;
+    // ponytail: a fixed wait, because the phone's app-opening transition hides the first few hundred
+    // milliseconds. Raise it if the start of the slide is still missed on a slower phone.
+    _loading = Timer(const Duration(milliseconds: 500), _slideIn);
+  }
+
+  void _slideIn() {
     _slide.forward().whenComplete(() {
       if (!mounted) return;
       setState(() => _phase = _LoadPhase.skeleton);
@@ -207,7 +213,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     return GestureDetector(
       onLongPress: () => confirmRemove(context, widget.store, book),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+        padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(color: pal.hero, borderRadius: BorderRadius.circular(28)),
         child: DefaultTextStyle(
           style: txt(14, color: fg),
@@ -228,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               AnimatedBuilder(
                 animation: _slide,
                 builder: (context, _) {
-                  final t = _slide.value;
+                  final t = Curves.easeInOutCubic.transform(_slide.value);
                   final percent = (book.progress * t * 100).round();
                   return LayoutBuilder(
                     builder: (context, box) {
@@ -284,8 +290,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   );
                 },
               ),
-              const SizedBox(height: 10),
-              DiamondEdge(color: accent),
             ],
           ),
         ),

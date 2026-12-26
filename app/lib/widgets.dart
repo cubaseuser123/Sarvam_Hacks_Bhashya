@@ -180,37 +180,6 @@ class Fill extends StatelessWidget {
   }
 }
 
-/// A row of small marigold diamonds. [bleed] carries it past the parent's side padding.
-class DiamondEdge extends StatelessWidget {
-  const DiamondEdge({super.key, this.bleed = 0, this.color = const Color(0xFFFFD25A)});
-  final double bleed;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: const Size(double.infinity, 10), painter: _Diamonds(bleed, color));
-}
-
-class _Diamonds extends CustomPainter {
-  const _Diamonds(this.bleed, this.color);
-  final double bleed;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    for (var x = 8 - bleed; x < size.width + bleed; x += 16) {
-      canvas.drawPath(
-        Path()..addPolygon([Offset(x, 1), Offset(x + 4, 5), Offset(x, 9), Offset(x - 4, 5)], true),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Diamonds old) => old.bleed != bleed || old.color != color;
-}
-
 /// Bottom "Home / Library / Memory" switch.
 class HomeTabs extends StatelessWidget {
   const HomeTabs({super.key, required this.pal, required this.index, required this.onTab});
@@ -268,7 +237,7 @@ class HomeTabs extends StatelessWidget {
   }
 }
 
-/// A dialog in the app's style: cream, inked edge, diamonds under the title.
+/// A dialog in the app's style: rounded, with an outlined edge.
 class AppDialog extends StatelessWidget {
   const AppDialog({
     super.key,
@@ -301,7 +270,6 @@ class AppDialog extends StatelessWidget {
             spacing: 14,
             children: [
               Text(title, style: txt(26, weight: 800, height: 1.1)),
-              DiamondEdge(color: pal.b),
               body,
               Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 8, children: actions),
             ],
@@ -352,7 +320,6 @@ Future<void> showAppSheet(BuildContext context, AppStore store, String title, Wi
                   ],
                 ),
               ),
-              DiamondEdge(color: store.pal.b),
               Flexible(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.fromLTRB(22, 6, 22, 22 + MediaQuery.viewPaddingOf(context).bottom),

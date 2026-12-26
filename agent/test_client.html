@@ -4,6 +4,13 @@
 <body style="font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem">
   <h2>Bhashya Voice Test</h2>
   <p><button id="btn">Connect &amp; Speak</button> <strong id="status">idle</strong></p>
+  <p style="display:flex;gap:6px;flex-wrap:wrap">
+    <button onclick="sendCmd('play')">Play</button>
+    <button onclick="sendCmd('pause')">Pause</button>
+    <button onclick="sendCmd('repeat')">Repeat</button>
+    <button onclick="sendCmd('skip')">Skip</button>
+    <button id="modeBtn" onclick="toggleMode()">Mode: Normal</button>
+  </p>
   <audio id="remoteAudio" autoplay></audio>
   <pre id="events" style="background:#f4f4f4;padding:1rem;min-height:140px;overflow:auto"></pre>
 <script>
@@ -11,11 +18,19 @@ const btn = document.getElementById("btn");
 const statusEl = document.getElementById("status");
 const eventsEl = document.getElementById("events");
 const remoteAudio = document.getElementById("remoteAudio");
-let pc = null, stream = null;
+let pc = null, stream = null, dc = null, mode = "normal";
 
 function log(line) { eventsEl.textContent += line + "\n"; }
+function sendMsg(obj) { if (dc && dc.readyState === "open") dc.send(JSON.stringify(obj)); }
+function sendCmd(action) { sendMsg({ type: "control", action }); }
+function toggleMode() {
+  mode = mode === "normal" ? "busy" : "normal";
+  document.getElementById("modeBtn").textContent = "Mode: " + (mode === "normal" ? "Normal" : "Busy");
+  sendMsg({ type: "set_mode", mode });
+}
 
 function disconnect() {
+  if (dc) { dc.close(); dc = null; }
   if (pc) { pc.close(); pc = null; }
   if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
   statusEl.textContent = "idle";
@@ -28,7 +43,7 @@ async function connect() {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     pc = new RTCPeerConnection();
     for (const track of stream.getTracks()) pc.addTrack(track, stream);
-    const dc = pc.createDataChannel("data");
+    dc = pc.createDataChannel("data");
     dc.onmessage = (e) => log(e.data);
     pc.ontrack = (e) => { remoteAudio.srcObject = e.streams[0]; };
     pc.onconnectionstatechange = () => { if (pc) statusEl.textContent = pc.connectionState; };

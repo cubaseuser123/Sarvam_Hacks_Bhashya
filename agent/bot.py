@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 
@@ -15,12 +14,12 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 from agent import get_adapter
-from agent.narrator import read_chapter
+from agent.narrator import BookNarrator
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-VOICE_B_SPEAKER = "shubh_en_narration_gentle"
+VOICE_B_SPEAKER = "shubh_enhi_companion"
 SYSTEM_PROMPT = (
     "You are Bhashya, a helpful reading companion. "
     "Reply concisely in the same language the user speaks (English, Hindi, or Hinglish)."
@@ -64,11 +63,13 @@ async def run_bot(webrtc_connection):
 
     context = LLMContext()
     context_aggregator = LLMContextAggregatorPair(context)
+    narrator = BookNarrator(adapter=get_adapter(), api_key=api_key, context=context)
 
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
+            narrator,
             context_aggregator.user(),
             llm,
             tts,
@@ -76,20 +77,21 @@ async def run_bot(webrtc_connection):
             context_aggregator.assistant(),
         ]
     )
-    task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
-    reader_task = None
+    # why: disable RTVI so custom Bhashya data-channel JSON reaches BookNarrator untouched
+    task = PipelineTask(
+        pipeline,
+        params=PipelineParams(allow_interruptions=True),
+        enable_rtvi=False,
+    )
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport_obj, client):
-        nonlocal reader_task
-        adapter = get_adapter()
-        if adapter is not None:
-            reader_task = asyncio.create_task(read_chapter(task, adapter, api_key))
+        if narrator.adapter is not None:
+            await narrator.start_reading("demo_doet", 2)
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport_obj, client):
-        if reader_task and not reader_task.done():
-            reader_task.cancel()
+        await narrator.stop_all()
         await task.cancel()
 
     try:

@@ -2,16 +2,51 @@ import asyncio
 import logging
 
 from pipecat.frames.frames import (
+    BotStoppedSpeakingFrame,
+    InputTransportMessageFrame,
+    InterimTranscriptionFrame,
+    InterruptionFrame,
+    LLMMessagesUpdateFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
     STTUpdateSettingsFrame,
+    TranscriptionFrame,
+    TTSUpdateSettingsFrame,
+    UserStartedSpeakingFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+from pipecat.services.sarvam.tts import SarvamTTSService
 from sarvamai import AsyncSarvamAI
 
 from agent.audio import SAMPLE_RATE, chunk_pcm, synthesize_pcm
+from agent.earcons import get_earcon_pcm
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_TTS_LANGUAGES = {
+    "en-IN",
+    "hi-IN",
+    "mr-IN",
+    "ta-IN",
+    "te-IN",
+    "bn-IN",
+    "kn-IN",
+    "ml-IN",
+    "gu-IN",
+    "pa-IN",
+    "od-IN",
+}
+
+STATE_TO_CLIENT = {
+    "IDLE": "paused",
+    "NARRATING_PROSE": "reading",
+    "EXPLAINING_BLOCK": "explaining",
+    "INVITING_CHOICE": "explaining",
+    "CONVERSING": "listening",
+    "FOLLOWUP_WINDOW": "followup",
+    "RECALL_CHECKIN": "recall",
+}
 
 
 def extract_keyterms(blocks, limit=50):
@@ -34,62 +69,504 @@ def extract_keyterms(blocks, limit=50):
     return terms[:limit]
 
 
-async def read_chapter(task, adapter, api_key, book_id="demo_doet", chapter_idx=2):
-    res = await adapter.get_chapter_blocks(book_id, chapter_idx)
-    if not res.get("ok"):
-        logger.warning("Failed to load chapter %s/%s: %s", book_id, chapter_idx, res.get("error"))
-        return
-    await adapter.get_preferences(book_id)
+def normalize_tts_language(lang):
+    if lang is None:
+        return "en-IN"
+    if hasattr(lang, "value"):
+        lang = lang.value
+    code = str(lang).strip()
+    if code in SUPPORTED_TTS_LANGUAGES:
+        return code
+    return "en-IN"
 
-    blocks = res.get("blocks") or []
-    keyterms = extract_keyterms(blocks)
-    if keyterms:
-        await task.queue_frame(
-            STTUpdateSettingsFrame(delta=SarvamRealtimeSTTService.Settings(keyterms=keyterms))
+
+def parse_tier0_command(text):
+    cleaned = text.strip().lower().strip(".!?,;:")
+    if cleaned in ("pause", "ruko", "stop"):
+        return "pause"
+    if cleaned in ("continue", "resume", "chalo"):
+        return "continue"
+    if cleaned in ("skip", "next"):
+        return "skip"
+    if cleaned == "repeat":
+        return "repeat"
+    return None
+
+
+def build_context_messages(
+    book_title,
+    chapter_title,
+    outline,
+    blocks,
+    current_idx,
+    qa_history,
+    prefs,
+    user_text,
+):
+    lines = []
+    lines.append("Book: " + (book_title or "Unknown"))
+    lines.append("Chapter: " + (chapter_title or "Unknown"))
+    if outline:
+        lines.append("Outline: " + str(outline))
+    if prefs:
+        mode_val = prefs.get("mode", "normal")
+        lang_val = prefs.get("language", "en-IN")
+        lines.append("Preferences: mode=" + str(mode_val) + ", language=" + str(lang_val))
+
+    start_idx = max(0, current_idx - 5)
+    prev_blocks = blocks[start_idx:current_idx]
+    if prev_blocks:
+        lines.append("Previous blocks:")
+        for b in prev_blocks:
+            lines.append("- [" + b["block_id"] + "] " + (b.get("raw_text") or ""))
+
+    if 0 <= current_idx < len(blocks):
+        cur = blocks[current_idx]
+        lines.append("Current block: [" + cur["block_id"] + "] " + (cur.get("raw_text") or ""))
+
+    if 0 <= current_idx + 1 < len(blocks):
+        nxt = blocks[current_idx + 1]
+        lines.append(
+            "NEXT BLOCK (DO NOT SPOIL — do not mention ahead unless asked): "
+            + (nxt.get("raw_text") or "")
         )
 
-    await task.queue_frame(
-        OutputTransportMessageFrame({"type": "voice_state", "state": "reading", "followup_ms": 3000})
-    )
-    client = AsyncSarvamAI(api_subscription_key=api_key)
+    messages = []
+    for q_text, a_text in qa_history[-4:]:
+        messages.append({"role": "user", "content": q_text})
+        messages.append({"role": "assistant", "content": a_text})
 
-    try:
-        for block in blocks:
-            block_type = block.get("type")
-            if block_type not in ("heading", "prose_sentence"):
-                continue
+    prompt = "[Book Context]\n" + "\n".join(lines) + "\n\n[Listener Question]\n" + user_text
+    messages.append({"role": "user", "content": prompt})
+    return messages
 
-            await task.queue_frame(
-                OutputTransportMessageFrame(
-                    {
-                        "type": "active_block",
-                        "block_id": block["block_id"],
-                        "chapter_idx": chapter_idx,
-                        "block_type": block_type,
-                        "status": "read",
-                    }
-                )
+
+class BookNarrator(FrameProcessor):
+    def __init__(self, adapter, api_key, context, followup_seconds=3.0):
+        super().__init__()
+        self.adapter = adapter
+        self.api_key = api_key
+        self.context = context
+        self.followup_seconds = followup_seconds
+
+        self.book_id = "demo_doet"
+        self.chapter_idx = 2
+        self.state = "IDLE"
+        self.mode = "normal"
+        self.blocks = []
+        self.book_title = ""
+        self.chapter_title = ""
+        self.outline = None
+        self.prefs = {}
+        self.current_idx = 0
+        self.interrupted_block_id = None
+        self.qa_history = []
+        self.last_user_question = ""
+        self.last_turn_language = "en-IN"
+
+        self._soft_paused = False
+        self._read_task = None
+        self._followup_task = None
+        self._empty_resume_task = None
+        self._client = AsyncSarvamAI(api_subscription_key=api_key)
+
+    async def start_reading(self, book_id="demo_doet", chapter_idx=2):
+        self.book_id = book_id
+        self.chapter_idx = chapter_idx
+        res = await self.adapter.get_chapter_blocks(book_id, chapter_idx)
+        if not res.get("ok"):
+            logger.warning("Failed to load chapter %s/%s: %s", book_id, chapter_idx, res.get("error"))
+            return
+
+        pref_res = await self.adapter.get_preferences(book_id)
+        if pref_res.get("ok"):
+            self.prefs = pref_res.get("preferences") or {}
+            self.mode = self.prefs.get("mode", "normal")
+
+        book_meta = res.get("book") or {}
+        chap_meta = res.get("chapter") or {}
+        self.book_title = book_meta.get("title") or ""
+        self.chapter_title = chap_meta.get("title") or ""
+        self.outline = res.get("outline")
+        self.blocks = res.get("blocks") or []
+        self.current_idx = self._find_block_index(res.get("last_block_id"))
+        self.interrupted_block_id = None
+
+        keyterms = extract_keyterms(self.blocks)
+        if keyterms:
+            await self.push_frame(
+                STTUpdateSettingsFrame(delta=SarvamRealtimeSTTService.Settings(keyterms=keyterms)),
+                FrameDirection.UPSTREAM,
             )
 
-            pcm = await synthesize_pcm(
-                client,
-                block.get("raw_text") or "",
-                language=block.get("language") or "en-IN",
-            )
-            if not pcm:
-                continue
+        self._start_prose_loop()
 
-            for chunk in chunk_pcm(pcm):
-                await task.queue_frame(
-                    OutputAudioRawFrame(audio=chunk, sample_rate=SAMPLE_RATE, num_channels=1)
+    async def stop_all(self):
+        self._cancel_task(self._read_task)
+        self._cancel_task(self._followup_task)
+        self._cancel_task(self._empty_resume_task)
+        self._read_task = None
+        self._followup_task = None
+        self._empty_resume_task = None
+
+    def _cancel_task(self, task_obj):
+        if task_obj and not task_obj.done():
+            task_obj.cancel()
+
+    def _find_block_index(self, block_id):
+        if not block_id:
+            return 0
+        for i in range(len(self.blocks)):
+            if self.blocks[i].get("block_id") == block_id:
+                return i
+        return 0
+
+    def _current_block_id(self):
+        if 0 <= self.current_idx < len(self.blocks):
+            return self.blocks[self.current_idx].get("block_id")
+        if self.blocks:
+            return self.blocks[-1].get("block_id")
+        return None
+
+    async def _set_state(self, new_state):
+        self.state = new_state
+        client_state = STATE_TO_CLIENT.get(new_state, "paused")
+        await self.push_frame(
+            OutputTransportMessageFrame(
+                {
+                    "type": "voice_state",
+                    "state": client_state,
+                    "followup_ms": int(self.followup_seconds * 1000),
+                }
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+
+    async def _play_earcon(self, name):
+        pcm = get_earcon_pcm(name)
+        if not pcm:
+            return
+        for chunk in chunk_pcm(pcm):
+            await self.push_frame(
+                OutputAudioRawFrame(audio=chunk, sample_rate=SAMPLE_RATE, num_channels=1),
+                FrameDirection.DOWNSTREAM,
+            )
+
+    def _start_prose_loop(self):
+        self._cancel_task(self._read_task)
+        self._read_task = asyncio.create_task(self._prose_loop())
+
+    async def _prose_loop(self):
+        await self._set_state("NARRATING_PROSE")
+        try:
+            while self.current_idx < len(self.blocks):
+                block = self.blocks[self.current_idx]
+                block_type = block.get("type")
+                if block_type not in ("heading", "prose_sentence"):
+                    self.current_idx += 1
+                    continue
+
+                await self.push_frame(
+                    OutputTransportMessageFrame(
+                        {
+                            "type": "active_block",
+                            "block_id": block["block_id"],
+                            "chapter_idx": self.chapter_idx,
+                            "block_type": block_type,
+                            "status": "read",
+                        }
+                    ),
+                    FrameDirection.DOWNSTREAM,
                 )
 
-            # why: wait for block audio to finish playing before advancing active_block and cursor
-            await asyncio.sleep(len(pcm) / (SAMPLE_RATE * 2))
-            await adapter.update_session_cursor(book_id, chapter_idx, block["block_id"], "read")
-    except asyncio.CancelledError:
-        raise
+                pcm = await synthesize_pcm(
+                    self._client,
+                    block.get("raw_text") or "",
+                    language=block.get("language") or "en-IN",
+                )
+                if pcm:
+                    for chunk in chunk_pcm(pcm):
+                        await self.push_frame(
+                            OutputAudioRawFrame(audio=chunk, sample_rate=SAMPLE_RATE, num_channels=1),
+                            FrameDirection.DOWNSTREAM,
+                        )
+                    # why: wait for sentence playback before advancing cursor and active_block
+                    await asyncio.sleep(len(pcm) / (SAMPLE_RATE * 2))
 
-    await task.queue_frame(
-        OutputTransportMessageFrame({"type": "voice_state", "state": "paused", "followup_ms": 3000})
-    )
+                await self.adapter.update_session_cursor(
+                    self.book_id,
+                    self.chapter_idx,
+                    block["block_id"],
+                    "read",
+                )
+                self.current_idx += 1
+        except asyncio.CancelledError:
+            return
+
+        await self._set_state("IDLE")
+
+    async def _soft_pause_prose(self):
+        self._cancel_task(self._read_task)
+        self._read_task = None
+        self.interrupted_block_id = self._current_block_id()
+        self._soft_paused = True
+        await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+        self._cancel_task(self._empty_resume_task)
+        self._empty_resume_task = asyncio.create_task(self._auto_resume_if_silent())
+
+    async def _auto_resume_if_silent(self):
+        try:
+            await asyncio.sleep(1.5)
+        except asyncio.CancelledError:
+            return
+        if self._soft_paused and self.state == "NARRATING_PROSE":
+            await self._resume_from_interrupted(play_exit_earcon=False)
+
+    async def _resume_from_interrupted(self, play_exit_earcon=False):
+        self._cancel_task(self._followup_task)
+        self._cancel_task(self._empty_resume_task)
+        self._followup_task = None
+        self._empty_resume_task = None
+        self._soft_paused = False
+
+        if self.interrupted_block_id:
+            self.current_idx = self._find_block_index(self.interrupted_block_id)
+        if play_exit_earcon:
+            await self._play_earcon("exit_ai")
+        self._start_prose_loop()
+
+    async def _start_followup_window(self):
+        self._cancel_task(self._followup_task)
+        await self._set_state("FOLLOWUP_WINDOW")
+        self._followup_task = asyncio.create_task(self._followup_timer())
+
+    async def _followup_timer(self):
+        try:
+            await asyncio.sleep(self.followup_seconds)
+        except asyncio.CancelledError:
+            return
+        if self.state == "FOLLOWUP_WINDOW":
+            await self._resume_from_interrupted(play_exit_earcon=True)
+
+    async def _handle_client_message(self, msg):
+        if not isinstance(msg, dict):
+            return
+        msg_type = msg.get("type")
+
+        if msg_type == "set_mode":
+            mode = msg.get("mode")
+            if mode in ("normal", "busy"):
+                self.mode = mode
+                try:
+                    await self.adapter.set_preference(self.book_id, "mode", mode, "book")
+                except Exception as exc:
+                    logger.warning("set_preference mode failed: %s", exc)
+            return
+
+        if msg_type == "jump_to_block":
+            target_chapter = msg.get("chapter_idx", self.chapter_idx)
+            target_block = msg.get("block_id")
+            self._cancel_task(self._read_task)
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            self._soft_paused = False
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            if target_chapter != self.chapter_idx or not self.blocks:
+                await self.start_reading(self.book_id, target_chapter)
+                self._cancel_task(self._read_task)
+            if target_block:
+                self.current_idx = self._find_block_index(target_block)
+            self.interrupted_block_id = self._current_block_id()
+            self._start_prose_loop()
+            return
+
+        if msg_type == "control":
+            action = msg.get("action")
+            await self._apply_transport_command(action)
+
+    async def _apply_transport_command(self, action):
+        if action == "pause":
+            self._cancel_task(self._read_task)
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            self._read_task = None
+            self._soft_paused = False
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await self._set_state("IDLE")
+            return
+
+        if action in ("play", "continue"):
+            if self.state == "IDLE" and not self.blocks:
+                await self.start_reading(self.book_id, self.chapter_idx)
+                return
+            play_exit = self.state in ("CONVERSING", "FOLLOWUP_WINDOW")
+            await self._resume_from_interrupted(play_exit_earcon=play_exit)
+            return
+
+        if action == "interrupt":
+            if self.state == "NARRATING_PROSE" and not self._soft_paused:
+                await self._soft_pause_prose()
+            self._cancel_task(self._empty_resume_task)
+            self._empty_resume_task = None
+            self._soft_paused = False
+            await self._play_earcon("enter_ai")
+            await self._set_state("CONVERSING")
+            return
+
+        if action == "repeat":
+            self._cancel_task(self._read_task)
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            self._soft_paused = False
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            self._start_prose_loop()
+            return
+
+        if action == "skip":
+            self._cancel_task(self._read_task)
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            self._soft_paused = False
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            block_id = self._current_block_id()
+            if block_id:
+                await self.adapter.update_session_cursor(
+                    self.book_id,
+                    self.chapter_idx,
+                    block_id,
+                    "skipped",
+                )
+            if self.current_idx + 1 < len(self.blocks):
+                self.current_idx += 1
+                self.interrupted_block_id = self._current_block_id()
+                self._start_prose_loop()
+            else:
+                self.current_idx = len(self.blocks)
+                await self._set_state("IDLE")
+
+    def _latest_assistant_reply(self):
+        msgs = self.context.get_messages()
+        for msg in reversed(msgs):
+            if msg.get("role") == "assistant":
+                content = msg.get("content")
+                if isinstance(content, str):
+                    return content.strip()
+        return ""
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, InputTransportMessageFrame):
+            await self._handle_client_message(frame.message)
+            return
+
+        if isinstance(frame, UserStartedSpeakingFrame):
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            if self.state == "NARRATING_PROSE" and not self._soft_paused:
+                await self._soft_pause_prose()
+                return
+            if self.state == "FOLLOWUP_WINDOW" or self._soft_paused:
+                return
+            await self.push_frame(frame, direction)
+            return
+
+        if isinstance(frame, InterimTranscriptionFrame):
+            self._cancel_task(self._empty_resume_task)
+            return
+
+        if isinstance(frame, TranscriptionFrame):
+            self._cancel_task(self._followup_task)
+            self._cancel_task(self._empty_resume_task)
+            text = (frame.text or "").strip()
+
+            if not text:
+                if self._soft_paused:
+                    await self._resume_from_interrupted(play_exit_earcon=False)
+                elif self.state == "FOLLOWUP_WINDOW":
+                    await self._start_followup_window()
+                return
+
+            cmd = parse_tier0_command(text)
+            if cmd is not None:
+                await self._apply_transport_command(cmd)
+                return
+
+            if self.state == "NARRATING_PROSE" or self._soft_paused:
+                self._cancel_task(self._read_task)
+                self._read_task = None
+                if not self.interrupted_block_id:
+                    self.interrupted_block_id = self._current_block_id()
+                self._soft_paused = False
+                await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+                await self._play_earcon("enter_ai")
+
+            await self._set_state("CONVERSING")
+            turn_lang = normalize_tts_language(frame.language)
+            self.last_user_question = text
+            self.last_turn_language = turn_lang
+
+            await self.push_frame(
+                TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=turn_lang)),
+                FrameDirection.DOWNSTREAM,
+            )
+
+            # why: replace raw TranscriptionFrame with bounded context + anti-spoiler slice
+            messages = build_context_messages(
+                self.book_title,
+                self.chapter_title,
+                self.outline,
+                self.blocks,
+                self.current_idx,
+                self.qa_history,
+                self.prefs,
+                text,
+            )
+            await self.push_frame(
+                LLMMessagesUpdateFrame(messages=messages, run_llm=True),
+                FrameDirection.DOWNSTREAM,
+            )
+            return
+
+        if isinstance(frame, BotStoppedSpeakingFrame):
+            # why: only log Q&A and open followup when Voice B finishes a CONVERSING turn
+            if self.state == "CONVERSING":
+                answer = self._latest_assistant_reply()
+                if answer:
+                    self.qa_history.append((self.last_user_question, answer))
+                    if len(self.qa_history) > 4:
+                        self.qa_history = self.qa_history[-4:]
+
+                    await self.push_frame(
+                        OutputTransportMessageFrame(
+                            {
+                                "type": "qa_banner",
+                                "question": self.last_user_question,
+                                "answer": answer,
+                                "source": "book",
+                                "language": self.last_turn_language,
+                            }
+                        ),
+                        FrameDirection.DOWNSTREAM,
+                    )
+
+                    block_id = self.interrupted_block_id or self._current_block_id()
+                    if block_id:
+                        try:
+                            await self.adapter.log_qa(
+                                self.book_id,
+                                block_id,
+                                self.last_user_question,
+                                answer,
+                                "book",
+                                self.last_turn_language,
+                            )
+                        except Exception as exc:
+                            logger.warning("log_qa failed: %s", exc)
+
+                await self._start_followup_window()
+
+            await self.push_frame(frame, direction)
+            return
+
+        await self.push_frame(frame, direction)

@@ -1,15 +1,3 @@
-"""SQLite connection helpers, schema and simple versioned migrations.
-
-Design choices:
-- stdlib sqlite3 with short-lived connections (one per request / adapter call).
-- WAL + busy_timeout so the voice agent (adapter) and REST routes can write
-  concurrently.
-- Every `connection()` starts with BEGIN IMMEDIATE: the write lock is taken
-  up-front (waiting up to busy_timeout) instead of upgrading a deferred lock
-  mid-transaction, which is what triggers immediate "database is locked" under
-  concurrent writers.
-- All writes happen inside the caller's transaction (see `connection()`).
-"""
 from __future__ import annotations
 
 import sqlite3
@@ -115,7 +103,6 @@ CREATE TABLE unresolved_items (
     detail TEXT,
     created_at TEXT NOT NULL
 );
--- One auto-managed unresolved item per block; book-level items (paywall) use NULL.
 CREATE UNIQUE INDEX idx_unresolved_block ON unresolved_items (block_id) WHERE block_id IS NOT NULL;
 CREATE INDEX idx_unresolved_book ON unresolved_items (book_id, created_at);
 
@@ -141,7 +128,6 @@ CREATE TABLE preferences (
     UNIQUE (scope, book_id, key),
     CHECK ((scope = 'always' AND book_id IS NULL) OR (scope = 'book' AND book_id IS NOT NULL))
 );
--- SQLite treats NULLs as distinct in UNIQUE, so guard the 'always' rows explicitly.
 CREATE UNIQUE INDEX idx_preferences_always ON preferences (key) WHERE scope = 'always';
 """
 
@@ -151,7 +137,6 @@ MIGRATIONS: list[tuple[int, str]] = [
 
 
 def init_db(db_path: str | Path | None = None) -> None:
-    """Create the database file if missing and apply pending migrations."""
     path = Path(db_path) if db_path is not None else get_settings().db_path
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000)
@@ -178,10 +163,6 @@ def init_db(db_path: str | Path | None = None) -> None:
 def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     path = Path(db_path) if db_path is not None else get_settings().db_path
     path.parent.mkdir(parents=True, exist_ok=True)
-    # isolation_level=None: autocommit; `connection()` manages BEGIN/COMMIT itself.
-    # check_same_thread=False: FastAPI may open a sync generator dependency and run
-    # the route handler on different threadpool threads; one connection is still
-    # only ever used by one request at a time.
     conn = sqlite3.connect(
         path,
         timeout=BUSY_TIMEOUT_MS / 1000,
@@ -196,12 +177,6 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 
 @contextmanager
 def connection(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
-    """Short-lived connection wrapping one transaction.
-
-    Starts with BEGIN IMMEDIATE so busy_timeout applies to acquiring the write
-    lock; deferred read-then-write transactions would fail instantly on lock
-    upgrade when two writers overlap. Commits on success, rolls back on error.
-    """
     conn = connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")

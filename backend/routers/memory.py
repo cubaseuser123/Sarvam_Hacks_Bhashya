@@ -1,4 +1,3 @@
-"""Memory recall screen: saved anchors, Q&A history, unresolved items, recall."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, status
@@ -29,7 +28,6 @@ def get_book_memory(book_id: str, conn: Conn) -> dict:
 
 @router.get("/memory", response_model=MemoryResponse)
 def get_memory(conn: Conn, book_id: str | None = Query(default=None)) -> dict:
-    """Cross-book memory view; pass ?book_id= to mirror /books/{book_id}/memory."""
     return memory_service.get_memory(conn, book_id)
 
 

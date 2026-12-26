@@ -1,9 +1,3 @@
-"""End-to-end smoke check against a throw-away SQLite DB.
-
-Run from the repo root:
-    python backend/smoke.py
-It never touches data/bhashya.db or data/uploads/.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -50,14 +44,12 @@ def check(condition: bool, label: str, detail: object = "") -> None:
 
 
 async def call(coro):
-    """Await an adapter method; the contract says it must never raise."""
     return await coro
 
 
 def main() -> int:
     adapter = SqliteAdapter(DB_PATH)
     with TestClient(app) as c:
-        # ------------------------------------------------------------ health/seed
         section("health, seeded library, continue reading")
         check(c.get("/api/health").json() == {"status": "ok"}, "GET /api/health")
         books = c.get("/api/books").json()
@@ -82,7 +74,6 @@ def main() -> int:
         status_msgs = c.get("/api/voice/status").json()
         check(status_msgs["adapter"] == "sqlite" and "mounted" in status_msgs, "GET /api/voice/status", status_msgs)
 
-        # ---------------------------------------------------------------- reader
         section("demo reader payload")
         chs = c.get("/api/books/demo_doet/chapters").json()
         check(
@@ -118,7 +109,6 @@ def main() -> int:
         c.put("/api/books/demo_doet/progress", json={"chapter_idx": 2, "block_id": "doet_ch2_b004"})
         check(c.get("/api/books/demo_doet/chapters/2/blocks").json()["last_block_id"] == "doet_ch2_b004", "cursor restored")
 
-        # -------------------------------------------------------------- ingestion
         section("upload + URL import (stub ingestion)")
         dummy_pdf = b"%PDF-1.4\n% bhashya smoke test\n%%EOF\n"
         bad = c.post("/api/books/upload", files={"file": ("notes.txt", b"hello", "text/plain")})
@@ -152,7 +142,6 @@ def main() -> int:
         pay_mem = c.get(f"/api/books/{pay['book_id']}/memory").json()
         check(pay_status["completeness"] == "paywall" and any(u["kind"] == "paywall" for u in pay_mem["unresolved"]), "paywalled URL -> completeness paywall + unresolved item", pay_status)
 
-        # ------------------------------------------------------------ preferences
         section("preferences: book overrides always, reset restores always")
         c.delete(f"/api/books/{upload_id}/preferences/mode?scope=always")
         r1 = c.put(f"/api/books/{upload_id}/preferences", json={"key": "mode", "value": "busy", "scope": "always"}).json()
@@ -179,7 +168,6 @@ def main() -> int:
         zoom = c.put(f"/api/books/{upload_id}/preferences", json={"key": "diagram_depth", "value": "zoom1", "scope": "book"}).json()
         check(zoom["effective"] == "zoom1" and zoom["before"] is None, "diagram_depth zoom1", zoom)
 
-        # -------------------------------------------------------------- adapter
         section("SqliteAdapter: all 8 methods")
         rest_blocks = c.get(f"/api/books/{upload_id}/chapters/1/blocks").json()["blocks"]
         target = next(b for b in rest_blocks if b["type"] == "prose_sentence")
@@ -258,7 +246,6 @@ def main() -> int:
         for label, result in failures.items():
             check(result["ok"] is False and bool(result.get("error")), f"{label} -> ok=False", result)
 
-        # ---------------------------------------------------------------- recall
         section("recall")
         start = c.post("/api/recall/start", json={"book_id": upload_id, "scope": "saved"}).json()
         check(start["total"] == 1 and start["anchors"][0]["anchor_id"] == anchor_id, "recall/start(saved) returns shaky anchor", start)
@@ -279,7 +266,6 @@ def main() -> int:
         ch_recall = c.post("/api/recall/start", json={"book_id": "demo_doet", "scope": "chapter"}).json()
         check(ch_recall["total"] == 2 and ch_recall["anchors"][0]["kind"] == "qa_friction", "chapter recall prioritises qa_friction, max 2", ch_recall)
 
-        # -------------------------------------------------------------- timeline
         section("timeline + validations + delete")
         tl = c.get(f"/api/books/{upload_id}/timeline?limit=50").json()
         labels = [e["label"] for e in tl["items"]]

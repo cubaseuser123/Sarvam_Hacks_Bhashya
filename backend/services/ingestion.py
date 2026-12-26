@@ -1,15 +1,3 @@
-"""IngestionService: upload storage + URL import + the parser handoff point.
-
-=== HANDOFF POINT (Teammate 1 / Sarvam Vision pipeline) ===
-Everything around parsing is done: validation, file storage, book rows in
-`preparing` status, the /status polling endpoint, chapter/block storage helpers
-and the voice adapter. To plug in the real PDF/EPUB/URL parser, subclass
-`IngestionService` and override the single method `async prepare(book_id)`.
-`StubIngestionService.prepare` below is the only function that needs replacing.
-
-Until then the stub waits `BHASHYA_STUB_PREP_DELAY` seconds and writes a clearly
-labelled fixture chapter set, so upload -> ready -> blocks works end to end.
-"""
 from __future__ import annotations
 
 import abc
@@ -32,14 +20,10 @@ PAYWALL_MARKERS = ("paywall", "premium", "subscribe", "subscriber")
 
 
 class IngestionError(ValueError):
-    """Invalid upload / URL input -> HTTP 422."""
-
     status_code = 422
 
 
 class UploadTooLargeError(IngestionError):
-    """Upload exceeds BHASHYA_MAX_UPLOAD_MB -> HTTP 413."""
-
     status_code = 413
 
 
@@ -58,12 +42,9 @@ def _parse_http_url(url: str) -> str:
 
 
 class IngestionService(abc.ABC):
-    """Storage, book creation and validation shared by every ingestion backend."""
-
     def __init__(self, *, prep_delay: float = 0.0) -> None:
         self.prep_delay = prep_delay
 
-    # ------------------------------------------------------------------ upload
     def create_upload(
         self,
         *,
@@ -102,7 +83,6 @@ class IngestionService(abc.ABC):
                 prep_message="Preparing Chapter 1...",
             )
 
-    # ------------------------------------------------------------------- URL
     def create_from_url(self, *, url: str, language: str = "en-IN", title: str | None = None) -> dict:
         cleaned_url = _parse_http_url(url)
         hostname = (urlparse(cleaned_url).hostname or urlparse(cleaned_url).netloc).removeprefix("www.")
@@ -118,19 +98,15 @@ class IngestionService(abc.ABC):
                 prep_message="Fetching the page and preparing Chapter 1...",
             )
 
-    # ------------------------------------------------------------------ demos
     def create_demo(self, demo_key: str) -> tuple[dict, bool]:
         with db.connection() as conn:
             return seed.ensure_demo_book(conn, demo_key)
 
-    # --------------------------------------------------------------- handoff
     @abc.abstractmethod
     async def prepare(self, book_id: str) -> None:
-        """Turn a `preparing` book into chapters + ordered blocks (status ready)."""
         raise NotImplementedError
 
 
-# ------------------------------------------------------------ stub fixtures
 def _fixture_block(block_type: str, raw_text: str, **extra: object) -> dict:
     return {"type": block_type, "raw_text": raw_text, **extra}
 
@@ -186,7 +162,6 @@ _UPLOAD_CODE = {
 
 
 def build_stub_fixture(book: sqlite3.Row) -> list[dict]:
-    """Placeholder chapter content for uploads and non-paywalled URLs."""
     title = book["title"]
     return [
         {
@@ -265,12 +240,6 @@ def build_paywall_fixture(book: sqlite3.Row) -> list[dict]:
 
 class StubIngestionService(IngestionService):
     async def prepare(self, book_id: str) -> None:
-        """REPLACE ME (Teammate 1): real parsing goes here.
-
-        Stub behaviour: after `prep_delay` seconds, write fixture chapters and
-        mark the book ready. Paywalled URLs become a one-chapter preview with
-        completeness='paywall' plus a book-level unresolved item.
-        """
         if self.prep_delay > 0:
             await asyncio.sleep(self.prep_delay)
         try:
@@ -312,7 +281,7 @@ class StubIngestionService(IngestionService):
                     prep_message="Preview only · page is behind a paywall" if is_paywall else "Ready to read",
                     completeness=Completeness.PAYWALL if is_paywall else Completeness.COMPLETE,
                 )
-        except Exception as exc:  # noqa: BLE001 - prepare runs in the background and must not explode
+        except Exception as exc:  # noqa: BLE001
             logger.exception("stub preparation failed for book %s", book_id)
             try:
                 with db.connection() as conn:
@@ -325,7 +294,6 @@ _service: IngestionService | None = None
 
 
 def get_ingestion_service() -> IngestionService:
-    """Swap this factory (or StubIngestionService.prepare) for the real parser."""
     global _service
     if _service is None:
         _service = StubIngestionService(prep_delay=get_settings().stub_prep_delay)

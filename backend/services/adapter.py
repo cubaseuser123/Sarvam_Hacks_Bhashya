@@ -1,12 +1,3 @@
-"""SqliteAdapter — the BackendAdapter used by the voice agent.
-
-Every method delegates to the same service functions as the REST routes and
-runs in a worker thread with its own short-lived SQLite connection, so voice
-calls and HTTP calls never share a connection.
-
-Error rule: this adapter NEVER raises. Missing rows and bad input come back as
-``{"ok": False, "error": "..."}`` after the connection context has rolled back.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -45,7 +36,7 @@ class SqliteAdapter:
             return await asyncio.to_thread(run)
         except (NotFoundError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
-        except Exception as exc:  # noqa: BLE001 - the contract forbids raising
+        except Exception as exc:  # noqa: BLE001
             logger.exception("SqliteAdapter call failed")
             return {"ok": False, "error": f"internal error: {exc}"}
 

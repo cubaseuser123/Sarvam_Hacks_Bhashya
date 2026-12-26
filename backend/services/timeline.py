@@ -1,16 +1,3 @@
-"""Action timeline: append-only events with backend-composed labels.
-
-Label rule: ``<base label> · <detail>`` (detail omitted when empty), e.g.
-  event_type=mode_changed, detail="Normal → Busy" -> "Mode changed · Normal → Busy"
-  event_type=read_finished, detail="Chapter 2"    -> "Finished reading · Chapter 2"
-
-The backend logs only what the spec assigns to it:
-  * preference changes (preference_set) and effective mode flips (mode_changed)
-  * explicit calls from the voice agent's `action_event` tool (save_passage,
-    question_asked, read_finished, tool_failed, block_unavailable, ...).
-``save_memory_anchor`` does NOT auto-log save_passage: the voice tool emits that
-event itself, so auto-logging would duplicate it.
-"""
 from __future__ import annotations
 
 import sqlite3

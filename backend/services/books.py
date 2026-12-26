@@ -1,8 +1,3 @@
-"""Books, chapters, blocks, reading progress and session cursor.
-
-Every function takes an open sqlite3 connection so a REST route and the voice
-adapter exercise the exact same code path inside one transaction.
-"""
 from __future__ import annotations
 
 import json
@@ -52,7 +47,6 @@ def snippet(text: str, limit: int = 120) -> str:
     return collapsed[: limit - 1].rstrip() + "…"
 
 
-# ------------------------------------------------------------------------- books
 def require_book(conn: sqlite3.Connection, book_id: str) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM books WHERE book_id = ?", (book_id,)).fetchone()
     if row is None:
@@ -212,7 +206,6 @@ def mark_book_failed(conn: sqlite3.Connection, book_id: str, prep_message: str) 
     )
 
 
-# ------------------------------------------------------------- chapters / blocks
 def insert_chapter(
     conn: sqlite3.Connection,
     book_id: str,
@@ -301,7 +294,6 @@ def insert_block(
 
 
 def get_chapter_blocks(conn: sqlite3.Connection, book_id: str, chapter_idx: int) -> dict:
-    """Shared by REST GET .../blocks and BackendAdapter.get_chapter_blocks."""
     book = require_book(conn, book_id)
     chapter = conn.execute(
         "SELECT * FROM chapters WHERE book_id = ? AND chapter_idx = ?", (book_id, chapter_idx)
@@ -332,7 +324,6 @@ def get_block(conn: sqlite3.Connection, block_id: str) -> dict:
 
 
 def display_text_for_block_row(row: sqlite3.Row, limit: int | None = None) -> str:
-    """diagram -> zoom0_text / caption, code -> purpose_explanation, else raw_text."""
     text = row["raw_text"]
     if row["type"] == BlockType.DIAGRAM.value and row["diagram_spec"]:
         text = json.loads(row["diagram_spec"]).get("zoom0_text") or text
@@ -341,7 +332,6 @@ def display_text_for_block_row(row: sqlite3.Row, limit: int | None = None) -> st
     return snippet(text, limit) if limit is not None else text
 
 
-# ------------------------------------------------------------------- progress
 def compute_progress(conn: sqlite3.Connection, book_id: str, chapter_idx: int, block_id: str | None) -> float:
     total = conn.execute("SELECT COUNT(*) AS n FROM blocks WHERE book_id = ?", (book_id,)).fetchone()["n"]
     if total == 0:
@@ -414,7 +404,6 @@ def chapter_counts(conn: sqlite3.Connection, book_id: str, chapter_idx: int) -> 
     ).fetchall()
     by_status = {row["block_status"]: row["n"] for row in rows}
     total = sum(by_status.values())
-    # "explained" means the reader heard the block, so it counts as read for the pill.
     read = by_status.get(BlockStatus.READ.value, 0) + by_status.get(BlockStatus.EXPLAINED.value, 0)
     skipped = by_status.get(BlockStatus.SKIPPED.value, 0)
     unresolved = by_status.get(BlockStatus.UNAVAILABLE.value, 0)
@@ -456,13 +445,6 @@ def update_session_cursor(
     block_id: str,
     block_status: CursorBlockStatus | str,
 ) -> dict:
-    """BackendAdapter.update_session_cursor: cursor + block status + unresolved sync.
-
-    Side effects: unavailable -> unresolved 'unreadable' item, skipped -> unresolved
-    'skipped' item; read/explained clears that block's unresolved item(s). The
-    backend logs no timeline event here (the voice agent logs block_unavailable /
-    skip events itself through log_action_event).
-    """
     require_book(conn, book_id)
     try:
         status = CursorBlockStatus(block_status)

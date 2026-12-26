@@ -1,4 +1,3 @@
-"""Activity timeline feeds (per book and cross-book)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, status
@@ -37,7 +36,6 @@ def get_timeline(
 
 @router.post("/timeline", status_code=status.HTTP_201_CREATED, response_model=EventCreateResponse)
 def create_event(payload: ActionEventCreate, conn: Conn) -> dict:
-    """REST mirror of BackendAdapter.log_action_event (useful for tests/tools)."""
     event = timeline_service.log_event(
         conn,
         event_type=payload.event_type,

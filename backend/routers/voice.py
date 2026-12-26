@@ -1,20 +1,3 @@
-"""Optional mount of the teammate-owned `bhashya_voice` package.
-
-Rules (Section 7 of the backend brief):
-- Never vendor or edit bhashya_voice; only consume `bhashya_voice.router`.
-- The REST API must boot and pass smoke checks when the package is absent.
-- GET /api/voice/status always answers so the team can see the wiring.
-
-Adapter handoff used when bhashya_voice IS installed (first match wins):
-1. callable `set_adapter` / `configure_adapter` / `set_backend_adapter` /
-   `register_adapter` / `init_adapter` on `bhashya_voice` or `bhashya_voice.app`,
-   called as `fn(SqliteAdapter())`.
-2. FastAPI dependency override for a callable `get_adapter` / `get_backend_adapter`
-   found on those modules: `app.dependency_overrides[dep] = lambda: adapter`.
-3. module-level global `adapter` / `backend_adapter` on `bhashya_voice`, assigned
-   the adapter instance.
-The chosen hook is reported in GET /api/voice/status as `integration`.
-"""
 from __future__ import annotations
 
 import importlib
@@ -42,10 +25,9 @@ def voice_status(request: Request) -> dict:
 
 
 def mount_voice(app: FastAPI, adapter: Any) -> dict:
-    """Mount bhashya_voice.router and hand it the adapter. Returns the status dict."""
     try:
         voice = importlib.import_module("bhashya_voice")
-    except Exception as exc:  # noqa: BLE001 - the REST API must boot without the voice package
+    except Exception as exc:  # noqa: BLE001
         logger.info("bhashya_voice not installed; voice routes disabled (%s)", exc)
         return dict(_NOT_MOUNTED)
 
@@ -57,7 +39,7 @@ def mount_voice(app: FastAPI, adapter: Any) -> dict:
     modules = [voice]
     try:
         app_module = importlib.import_module("bhashya_voice.app")
-    except Exception:  # noqa: BLE001 - optional module
+    except Exception:  # noqa: BLE001
         app_module = None
     if app_module is not None and app_module is not voice:
         modules.append(app_module)

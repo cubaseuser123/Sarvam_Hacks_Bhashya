@@ -1,8 +1,3 @@
-"""Bhashya / READMORE main backend.
-
-Run from the repo root:
-    uvicorn backend.main:app --reload --port 8000
-"""
 from __future__ import annotations
 
 import logging
@@ -73,7 +68,6 @@ def create_app() -> FastAPI:
     if ASSETS_DIR.is_dir():
         app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 
-    # Optional: mount bhashya_voice.router when the teammate package is importable.
     app.state.voice_status = voice.mount_voice(app, SqliteAdapter())
     return app
 

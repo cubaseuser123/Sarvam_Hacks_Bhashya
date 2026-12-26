@@ -1,4 +1,3 @@
-"""Runtime settings. Everything is env-var driven with local-dev defaults."""
 from __future__ import annotations
 
 import os

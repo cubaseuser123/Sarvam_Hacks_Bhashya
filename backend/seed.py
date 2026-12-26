@@ -1,10 +1,3 @@
-"""Demo books, blocks, memories and timeline events for a full offline demo.
-
-Seeding runs once on first start when the `books` table is empty
-(BHASHYA_SEED_DEMO=true). Demo fixtures use fixed readable IDs
-("demo_doet", "doet_ch2_b006", ...); rows created at runtime use short UUIDs.
-All prose here is original fixture copy written for the demo, not book text.
-"""
 from __future__ import annotations
 
 import sqlite3
@@ -79,7 +72,6 @@ def _ago(now: datetime, *, days: float = 0, hours: float = 0, minutes: float = 0
     return (now - timedelta(days=days, hours=hours, minutes=minutes)).isoformat()
 
 
-# ------------------------------------------------------------------ small helpers
 def _heading(conn: sqlite3.Connection, book_id: str, ch: int, block_id: str, text: str, status: str = "unread") -> None:
     books_service.insert_block(
         conn, book_id=book_id, chapter_idx=ch, block_id=block_id, type="heading", raw_text=text, block_status=status
@@ -194,7 +186,6 @@ def _stamp_book(conn: sqlite3.Connection, book_id: str, *, created_at: str, upda
     )
 
 
-# ---------------------------------------------------- 1. The Design of Everyday Things
 DOET_DIAGRAM: DiagramSpecDict = {
     "status": "ready",
     "diagram_type": "cycle",
@@ -283,7 +274,6 @@ def _build_doet(conn: sqlite3.Connection, now: datetime) -> None:
         outline=["Knowledge in the World", "Knowledge in the Head"],
     )
 
-    # Chapter 1 (already finished by the demo reader)
     _heading(conn, book_id, 1, "doet_ch1_b001", "Chapter 1 · The Psychopathology of Everyday Things", "read")
     _prose(conn, book_id, 1, "doet_ch1_b002",
            "Everyday objects carry strong signals about how they should be used, and we read those signals without thinking.", "read")
@@ -294,7 +284,6 @@ def _build_doet(conn: sqlite3.Connection, now: datetime) -> None:
     _citation(conn, book_id, 1, "doet_ch1_b005",
               "Norman, D. A. (2013). The Design of Everyday Things (Rev. ed.). Basic Books.", "read")
 
-    # Chapter 2 (current chapter, cursor sits on b004)
     _heading(conn, book_id, 2, "doet_ch2_b001", "Chapter 2 · The Psychology of Everyday Actions", "read")
     _prose(conn, book_id, 2, "doet_ch2_b002",
            "When we use an object, we form a mental model of how it works, and that model guides every action we take.", "read")
@@ -321,7 +310,6 @@ def _build_doet(conn: sqlite3.Connection, now: datetime) -> None:
     _prose(conn, book_id, 2, "doet_ch2_b010",
            "Treating actions as a loop shows designers exactly where users get stuck: while planning, while acting, or while reading the feedback.")
 
-    # Chapter 3
     _heading(conn, book_id, 3, "doet_ch3_b001", "Chapter 3 · Knowledge in the Head and in the World")
     _prose(conn, book_id, 3, "doet_ch3_b002", "Some knowledge lives in the world as signs, labels, and physical constraints.")
     _prose(conn, book_id, 3, "doet_ch3_b003", "Some knowledge lives in the head as memory and rules of thumb.")
@@ -331,7 +319,6 @@ def _build_doet(conn: sqlite3.Connection, now: datetime) -> None:
     books_service.update_progress(conn, book_id, 2, "doet_ch2_b004")
     _stamp_book(conn, book_id, created_at=_ago(now, days=9), updated_at=_ago(now, minutes=15))
 
-    # Preferences: "always" busy, but this book temporarily overrides mode back to normal.
     _insert_pref(conn, scope="always", book_id=None, key="mode", value="busy", updated_at=_ago(now, days=1, hours=4))
     _insert_pref(conn, scope="always", book_id=None, key="pace", value="normal", updated_at=_ago(now, days=4))
     _insert_pref(conn, scope="always", book_id=None, key="explanation_language", value="en-IN", updated_at=_ago(now, days=4))
@@ -406,7 +393,6 @@ def _build_doet(conn: sqlite3.Connection, now: datetime) -> None:
            detail="'A push sign means the door design already failed…'", created_at=_ago(now, hours=3))
 
 
-# ------------------------------------------------- 2. Introduction to Machine Learning
 ML_DIAGRAM: DiagramSpecDict = {
     "status": "ready",
     "diagram_type": "pipeline",
@@ -506,7 +492,6 @@ def _build_ml(conn: sqlite3.Connection, now: datetime) -> None:
         conn, book_id, 3, "Gradient Descent", outline=["Loss Landscapes", "Choosing a Learning Rate"]
     )
 
-    # Chapter 1 (finished)
     _heading(conn, book_id, 1, "ml_ch1_b001", "Chapter 1 · What Is Machine Learning?", "read")
     _prose(conn, book_id, 1, "ml_ch1_b002",
            "A traditional program follows rules written by hand; a machine learning model learns its rules from examples.", "read")
@@ -517,7 +502,6 @@ def _build_ml(conn: sqlite3.Connection, now: datetime) -> None:
     _citation(conn, book_id, 1, "ml_ch1_b005",
               "Bhashya Demo Notes (2026). Introduction to Machine Learning, Chapter 1.", "read")
 
-    # Chapter 2 (current chapter, cursor sits on b003)
     _heading(conn, book_id, 2, "ml_ch2_b001", "Chapter 2 · Linear Regression", "read")
     _prose(conn, book_id, 2, "ml_ch2_b002",
            "Linear regression predicts a number by fitting a straight line through the training data.", "read")
@@ -540,7 +524,6 @@ def _build_ml(conn: sqlite3.Connection, now: datetime) -> None:
     _citation(conn, book_id, 2, "ml_ch2_b008",
               "Bhashya Demo Notes (2026). Introduction to Machine Learning, Chapter 2.")
 
-    # Chapter 3 (contains the unreadable figure and a skipped table)
     _heading(conn, book_id, 3, "ml_ch3_b001", "Chapter 3 · Gradient Descent", "read")
     _prose(conn, book_id, 3, "ml_ch3_b002",
            "Gradient descent walks downhill on the loss surface by taking small steps opposite the gradient.", "read")
@@ -614,7 +597,6 @@ def _build_ml(conn: sqlite3.Connection, now: datetime) -> None:
            detail="Figure 3.1 · loss curves", created_at=_ago(now, hours=3))
 
 
-# ----------------------------------------------------------------- 3. Atomic Habits
 def _build_atomic(conn: sqlite3.Connection, now: datetime) -> None:
     book_id = "demo_atomic"
     books_service.create_book(
@@ -654,7 +636,6 @@ _BUILDERS: dict[str, Callable[[sqlite3.Connection, datetime], None]] = {
 }
 
 
-# ------------------------------------------------------------------- public API
 def list_demo_books(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute("SELECT book_id FROM books").fetchall()
     in_library = {row["book_id"] for row in rows}
@@ -675,7 +656,6 @@ def list_demo_books(conn: sqlite3.Connection) -> list[dict]:
 
 
 def ensure_demo_book(conn: sqlite3.Connection, demo_key: str) -> tuple[dict, bool]:
-    """Insert a demo book if it is not in the library. Returns (book_row, created)."""
     spec = DEMO_BOOKS.get(demo_key)
     if spec is None:
         raise NotFoundError(f"unknown demo book {demo_key!r}; try one of {sorted(DEMO_BOOKS)}")
@@ -687,7 +667,6 @@ def ensure_demo_book(conn: sqlite3.Connection, demo_key: str) -> tuple[dict, boo
 
 
 def seed_if_empty(conn: sqlite3.Connection) -> bool:
-    """First-run seed: populate demo data only when the library is empty."""
     if conn.execute("SELECT COUNT(*) AS n FROM books").fetchone()["n"] > 0:
         return False
     now = datetime.now(timezone.utc)

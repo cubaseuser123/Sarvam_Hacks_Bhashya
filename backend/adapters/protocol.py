@@ -1,11 +1,3 @@
-"""BackendAdapter contract consumed by the bhashya_voice package.
-
-This module is intentionally dependency-free apart from shared enum names so the
-voice agent can import it without pulling in FastAPI or the SQLite layer.
-
-All 8 methods are async and NEVER raise for normal failures (missing row, bad
-input, DB error): they catch, roll back and return ``{"ok": False, "error": ...}``.
-"""
 from __future__ import annotations
 
 from typing import Any, NotRequired, Protocol, TypedDict, runtime_checkable
@@ -26,7 +18,6 @@ from backend.models import (
 )
 
 
-# ----------------------------------------------------------- wire payload shapes
 class DiagramStepDict(TypedDict):
     step_id: str
     text: str
@@ -87,7 +78,6 @@ class ChapterBlocksPayload(TypedDict):
     blocks: list[BookBlockDict]
 
 
-# ------------------------------------------------------------------ method results
 class ChapterBlocksResult(TypedDict, total=False):
     ok: bool
     error: str
@@ -147,11 +137,9 @@ class CursorResult(TypedDict, total=False):
     error: str
 
 
-# --------------------------------------------------------------------- the contract
 @runtime_checkable
 class BackendAdapter(Protocol):
     async def get_chapter_blocks(self, book_id: str, chapter_idx: int) -> ChapterBlocksResult:
-        """Return ordered blocks + metadata for a chapter, or {ok: False, error}."""
         ...
 
     async def save_memory_anchor(
@@ -161,11 +149,9 @@ class BackendAdapter(Protocol):
         kind: AnchorKind = AnchorKind.SAVED,
         spoken_reason: str | None = None,
     ) -> AnchorResult:
-        """Persist (or refresh) a saved / qa_friction anchor. Does not log an event."""
         ...
 
     async def update_anchor_mastery(self, anchor_id: str, mastery: Mastery) -> MasteryResult:
-        """Store a Recall grading (solid | shaky | revisit)."""
         ...
 
     async def log_qa(
@@ -177,11 +163,9 @@ class BackendAdapter(Protocol):
         source: QASource,
         language: str,
     ) -> LogQaResult:
-        """Persist a Q&A turn (source: book | web_search)."""
         ...
 
     async def get_preferences(self, book_id: str) -> PreferencesResult:
-        """Return merged preferences where 'book' scope overrides 'always'."""
         ...
 
     async def set_preference(
@@ -191,7 +175,6 @@ class BackendAdapter(Protocol):
         value: str,
         scope: PreferenceScope,
     ) -> SetPreferenceResult:
-        """Upsert a scoped preference; logs preference_set / mode_changed events."""
         ...
 
     async def log_action_event(
@@ -202,7 +185,6 @@ class BackendAdapter(Protocol):
         detail: str | None = None,
         status: EventStatus = EventStatus.OK,
     ) -> ActionResult:
-        """Append to the Action Timeline; the backend composes the human label."""
         ...
 
     async def update_session_cursor(
@@ -212,5 +194,4 @@ class BackendAdapter(Protocol):
         block_id: str,
         block_status: CursorBlockStatus,
     ) -> CursorResult:
-        """Save cursor + block status; unavailable/skipped sync unresolved items."""
         ...

@@ -1,4 +1,3 @@
-"""Shared enums, preference value rules and Pydantic request/response models."""
 from __future__ import annotations
 
 import re
@@ -9,7 +8,6 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-# --------------------------------------------------------------------------- enums
 class SourceType(str, Enum):
     PDF = "pdf"
     EPUB = "epub"
@@ -47,8 +45,6 @@ class BlockStatus(str, Enum):
 
 
 class CursorBlockStatus(str, Enum):
-    """Statuses the voice agent is allowed to write via update_session_cursor."""
-
     READ = "read"
     EXPLAINED = "explained"
     SKIPPED = "skipped"
@@ -136,10 +132,8 @@ class DiagramType(str, Enum):
     OTHER = "other"
 
 
-# ------------------------------------------------------------- preference values
 LANGUAGE_TAG_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 
-# None means "any BCP-47-like tag" (e.g. en-IN, hi-IN, ta-IN); other keys are closed sets.
 PREFERENCE_CHOICES: dict[PreferenceKey, frozenset[str] | None] = {
     PreferenceKey.PACE: frozenset({"normal", "slow", "fast"}),
     PreferenceKey.MODE: frozenset({"normal", "busy"}),
@@ -147,8 +141,6 @@ PREFERENCE_CHOICES: dict[PreferenceKey, frozenset[str] | None] = {
     PreferenceKey.EXPLANATION_LANGUAGE: None,
 }
 
-# Defaults used when neither "book" nor "always" scope sets a key.
-# explanation_language defaults to the book's own language (usually en-IN).
 DEFAULT_PREFERENCES: dict[str, str] = {
     PreferenceKey.PACE.value: "normal",
     PreferenceKey.MODE.value: "normal",
@@ -161,7 +153,6 @@ def is_valid_language_tag(value: str) -> bool:
 
 
 def validate_preference_value(key: str | PreferenceKey, value: str) -> None:
-    """Raise ValueError for an unknown key or a value outside the allowed set."""
     try:
         pref_key = PreferenceKey(key)
     except ValueError as exc:
@@ -176,10 +167,7 @@ def validate_preference_value(key: str | PreferenceKey, value: str) -> None:
         raise ValueError(f"value for {pref_key.value} must be one of {sorted(choices)}")
 
 
-# ------------------------------------------------------------------ shared bases
 class StrictModel(BaseModel):
-    """Request bodies reject unknown fields with 422."""
-
     model_config = ConfigDict(extra="forbid")
 
 
@@ -205,7 +193,6 @@ def _non_empty(value: str) -> str:
     return stripped
 
 
-# --------------------------------------------------------------- reader payloads
 class DiagramStep(BaseModel):
     step_id: str = Field(min_length=1)
     text: str = Field(min_length=1)
@@ -239,8 +226,6 @@ class CodeSpec(BaseModel):
 
 
 class BookBlock(BaseModel):
-    """Exact BookBlock wire shape shared by REST and the voice adapter."""
-
     block_id: str
     chapter_idx: int
     order_idx: int
@@ -261,7 +246,6 @@ class BookBlock(BaseModel):
         return self
 
 
-# ------------------------------------------------------------------ books / reader
 class BookCard(BaseModel):
     book_id: str
     title: str
@@ -389,7 +373,6 @@ class DemoBookListResponse(BaseModel):
     total: int
 
 
-# -------------------------------------------------------------------- memory / Q&A
 class SavedItem(BaseModel):
     anchor_id: str
     book_id: str
@@ -485,7 +468,6 @@ class RecallStartResponse(BaseModel):
     reason: str | None = None
 
 
-# ------------------------------------------------------------------- preferences
 class PreferenceGetResponse(BaseModel):
     effective: dict[str, str]
     book: dict[str, str]
@@ -511,7 +493,6 @@ class PreferenceDeleteResponse(BaseModel):
     effective: str
 
 
-# ---------------------------------------------------------------------- timeline
 class TimelineEvent(BaseModel):
     event_id: str
     book_id: str | None
@@ -543,7 +524,6 @@ class VoiceStatusResponse(BaseModel):
     integration: str | None = None
 
 
-# ------------------------------------------------------------------ request bodies
 class UrlImportRequest(StrictModel):
     url: str
     language: str = "en-IN"

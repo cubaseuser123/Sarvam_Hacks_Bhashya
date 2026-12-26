@@ -1,4 +1,3 @@
-"""Memory anchors, Q&A history, unresolved items and the Recall engine."""
 from __future__ import annotations
 
 import sqlite3
@@ -37,7 +36,6 @@ _ANCHOR_COLUMNS = (
 )
 
 
-# ----------------------------------------------------------------------- anchors
 def save_anchor(
     conn: sqlite3.Connection,
     book_id: str,
@@ -45,10 +43,6 @@ def save_anchor(
     kind: AnchorKind | str = AnchorKind.SAVED,
     spoken_reason: str | None = None,
 ) -> dict:
-    """Create (or refresh) an anchor. One anchor per (block_id, kind): saving the
-    same block again only updates spoken_reason and keeps existing mastery.
-    Logs no timeline event — save_passage events belong to the voice agent tool.
-    """
     try:
         anchor_kind = AnchorKind(kind)
     except ValueError as exc:
@@ -114,7 +108,6 @@ def set_mastery(
     return {"ok": True, "anchor_id": anchor_id, "mastery": parsed.value, "tested_at": tested_at}
 
 
-# --------------------------------------------------------------------------- Q&A
 def log_qa(
     conn: sqlite3.Connection,
     book_id: str,
@@ -153,7 +146,6 @@ def log_qa(
     return {"ok": True, "qa_id": qa_id}
 
 
-# ------------------------------------------------------------------ memory view
 def get_memory(conn: sqlite3.Connection, book_id: str | None = None) -> dict:
     if book_id is not None:
         books_service.require_book(conn, book_id)
@@ -238,16 +230,9 @@ def get_memory(conn: sqlite3.Connection, book_id: str | None = None) -> dict:
     }
 
 
-# ----------------------------------------------------------------------- recall
 def recall_start(
     conn: sqlite3.Connection, book_id: str, scope: RecallScope | str, chapter_idx: int | None = None
 ) -> dict:
-    """Pick anchors to quiz.
-
-    chapter   -> up to 2: qa_friction, then saved prose/code, then diagram anchors
-    saved     -> up to 4: shaky first, then untested
-    on_demand -> up to 3: shaky, untested, then revisit ("test me")
-    """
     book = books_service.require_book(conn, book_id)
     try:
         recall_scope = RecallScope(scope)

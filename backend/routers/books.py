@@ -1,4 +1,3 @@
-"""Library, ingestion, reader blocks, progress and counts."""
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Response, UploadFile, status
@@ -34,7 +33,6 @@ router = APIRouter(prefix="/api/books", tags=["books"])
 blocks_router = APIRouter(prefix="/api", tags=["reader"])
 
 
-# ----------------------------------------------------------------------- library
 @router.get("", response_model=BookListResponse)
 def list_books(
     conn: Conn,
@@ -52,7 +50,6 @@ def continue_reading(conn: Conn) -> dict:
     return {"items": items, "total": len(items)}
 
 
-# --------------------------------------------------------------------- ingestion
 @router.post("/upload", status_code=status.HTTP_202_ACCEPTED, response_model=BookCard)
 async def upload_book(
     background_tasks: BackgroundTasks,
@@ -106,7 +103,6 @@ def add_demo_book_by_key(demo_key: str, response: Response) -> dict:
     return _add_demo_book(demo_key, response)
 
 
-# ------------------------------------------------------------------- book detail
 @router.get("/{book_id}", response_model=BookDetail)
 def get_book(book_id: str, conn: Conn) -> dict:
     return books_service.get_book_detail(conn, book_id)
@@ -122,7 +118,6 @@ def delete_book(book_id: str, conn: Conn) -> dict:
     return books_service.delete_book(conn, book_id)
 
 
-# ------------------------------------------------------------------------ reader
 @router.get("/{book_id}/chapters", response_model=list[ChapterSummary])
 def list_chapters(book_id: str, conn: Conn) -> list[dict]:
     return books_service.get_chapters(conn, book_id)
@@ -130,7 +125,6 @@ def list_chapters(book_id: str, conn: Conn) -> list[dict]:
 
 @router.get("/{book_id}/chapters/{chapter_idx}/blocks", response_model=ChapterBlocksResponse)
 def get_chapter_blocks(book_id: str, chapter_idx: int, conn: Conn) -> dict:
-    """Same payload as BackendAdapter.get_chapter_blocks (shared service call)."""
     return books_service.get_chapter_blocks(conn, book_id, chapter_idx)
 
 

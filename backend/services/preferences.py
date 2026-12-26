@@ -1,9 +1,3 @@
-"""Preferences: merge rule is effective = defaults <- always <- book.
-
-Defaults: pace=normal, mode=normal, diagram_depth=zoom0, explanation_language=<book language>.
-Writes log timeline events (preference_set, plus mode_changed when the effective
-mode actually flips) so the Activity screen and the adapter stay consistent.
-"""
 from __future__ import annotations
 
 import sqlite3

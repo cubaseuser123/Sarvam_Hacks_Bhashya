@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sleek design</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Noto+Sans+Devanagari:wght@400;700&family=JetBrains+Mono&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<style>
+/* Colour roles. a = the author, b = the AI, c = you, d and e = extra books and cards */
+:root{--a:#2457ff;--b:#22d3ee;--c:#6dfbc6;--d:#cbb8ff;--e:#93c8ff;--ink:#0a1247;--paper:#f2f7ff;--soft:#dbe8ff}
+:root[data-pal=warm]{--a:#b8462f;--b:#ee7445;--c:#f6d268;--d:#f8b9a6;--e:#f3c692;--ink:#2a130d;--paper:#fdf6ee;--soft:#f2e3d6}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#26272b;color:#fff;font-family:'Bricolage Grotesque','Noto Sans Devanagari',system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+button:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+button:active{scale:.96}
+nav{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:760px}
+nav button{min-height:32px;padding:0 12px;border-radius:16px;background:#3a3b41;font-size:13px}
+nav button[aria-pressed=true]{background:#fff;color:#111}
+#fit{position:relative}
+#phone{width:390px;height:844px;position:relative;overflow:hidden;border-radius:36px;transform-origin:top left}
+.scr{position:absolute;inset:0;display:flex;flex-direction:column;line-height:1.4;animation:in .4s cubic-bezier(.2,.8,.2,1)}
+@keyframes in{from{opacity:0;transform:translateY(16px)}}
+.flood{animation:flood .8s cubic-bezier(.7,0,.2,1)}
+@keyframes flood{from{clip-path:circle(0 at 50% 92%)}to{clip-path:circle(150% at 50% 92%)}}
+.blue{background:var(--a);color:#fff}.tan{background:var(--b);color:var(--ink)}.lime{background:var(--c);color:var(--ink)}.lilac{background:var(--d);color:var(--ink)}.paper{background:var(--paper);color:var(--ink)}
+h1{font-size:62px;line-height:.92;font-weight:800;letter-spacing:-.03em}
+h2{font-size:30px;line-height:1.1;font-weight:800}
+.big{font-size:38px;line-height:1.14;font-weight:600;letter-spacing:-.02em}
+.row{display:flex;align-items:center;gap:10px}
+.col{display:flex;flex-direction:column;gap:12px}
+.grow{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none}
+.pad{padding:8px 24px}
+.ib{width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:22px;flex:none}
+.pill{min-height:44px;padding:0 16px;border-radius:22px;background:rgba(10,14,50,.14);font-weight:600;font-size:14px;white-space:nowrap;flex:none}
+.cta{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:64px;border-radius:32px;font-size:20px;font-weight:800;flex:none;background:var(--ink);color:#fff}
+.dock{display:flex;justify-content:space-between;align-items:center;padding:12px 24px 22px;flex:none}
+.mic{width:96px;height:96px;font-size:44px;background:var(--ink);color:#fff}
+.tabs{display:flex;margin:8px 16px 16px;background:var(--ink);border-radius:32px;padding:6px;flex:none}
+.tabs button{flex:1;height:52px;border-radius:28px;color:#fff;font-weight:800;font-size:18px}
+.tabs button.on{background:var(--c);color:var(--ink)}
+.band{display:block;width:100%;text-align:left;padding:18px 24px;color:var(--ink);border-radius:28px;margin-top:8px;flex:none}
+.step{padding:10px 18px;border-radius:18px;font-size:24px;font-weight:800;border:3px solid var(--ink);transition:.4s cubic-bezier(.2,.9,.2,1);text-align:left;flex:none;width:250px}
+.step.on{background:var(--ink);color:#fff;translate:28px 0}
+.w{opacity:.32;transition:opacity .25s}.w.lit{opacity:1}
+.eq{display:flex;align-items:center;gap:3px;height:28px;flex:none}.eq i{width:4px;border-radius:2px;background:currentColor;height:6px;animation:eq 1s ease-in-out infinite alternate}
+@keyframes eq{to{height:28px}}
+.paused .eq i{animation-play-state:paused}
+.cite{display:inline-block;min-width:40px;min-height:28px;border-radius:14px;background:rgba(255,255,255,.2);font-size:14px;vertical-align:middle}
+.code{background:var(--ink);color:#fff;border-radius:24px;padding:18px;font:13px/1.7 'JetBrains Mono',monospace;white-space:pre;overflow-x:auto;flex:none}
+.shade{position:absolute;inset:0;width:100%;background:rgba(10,10,14,.6)}.shade:active{scale:1}
+.sheet{position:absolute;left:8px;right:8px;bottom:8px;border-radius:36px;background:var(--paper);color:var(--ink);padding:22px;display:flex;flex-direction:column;gap:12px;max-height:780px;overflow:auto;animation:up .45s cubic-bezier(.2,.9,.2,1)}
+@keyframes up{from{transform:translateY(100%)}}
+.line{display:flex;gap:14px;align-items:center;width:100%;min-height:60px;padding:0 18px;border-radius:24px;background:var(--soft);text-align:left;font-weight:600;flex:none}
+.line.on{background:var(--a);color:#fff}
+.seg{display:flex;gap:6px}.seg button{flex:1;min-height:44px;border-radius:22px;background:var(--soft);font-weight:600}.seg button.on{background:var(--a);color:#fff}
+.card{position:absolute;left:24px;right:24px;top:0;height:320px;border-radius:32px;padding:28px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;color:var(--ink);transition:.55s cubic-bezier(.2,.9,.2,1)}
+.spinner{width:120px;height:120px;border-radius:50%;border:12px solid rgba(10,14,50,.18);border-top-color:var(--ink);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pulse{animation:pulse 1.4s ease-out infinite}
+@keyframes pulse{from{box-shadow:0 0 0 0 rgba(10,14,50,.45)}to{box-shadow:0 0 0 40px rgba(10,14,50,0)}}
+.drain{height:12px;border-radius:6px;background:var(--ink);transform-origin:left;animation:drain 3s linear forwards;flex:none}
+@keyframes drain{to{transform:scaleX(0)}}
+#toast{position:fixed;left:50%;bottom:20px;translate:-50% 0;background:#fff;color:#111;padding:10px 16px;border-radius:20px;font-weight:600;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+body.all{flex-direction:row;flex-wrap:wrap;width:2420px;align-items:flex-start}body.all nav,body.all #fit{display:none}
+body.all *{animation:none!important;transition:none!important}body.all .w{opacity:1}
+body.all .shot{width:390px;height:844px;position:relative;overflow:hidden;border-radius:36px}
+</style>
+</head>
+<body>
+<nav aria-label="Palette"><button data-pal="cool">Cool</button><button data-pal="warm">Warm</button></nav>
+<nav aria-label="Jump to screen" id="jump"></nav>
+<div id="fit"><div id="phone"></div></div>
+<div id="toast" role="status"></div>
+<script>
+const S={screen:"lib",back:"read",playing:true,mode:"Normal",tab:"Saved",card:0,step:1,literal:false,prefs:{"Save for":"This book","Speed":"1x","Diagrams":"Overview"}};
+const ph=(n,f)=>`<i class="${f?"ph-fill":"ph"} ph-${n}" aria-hidden="true"></i>`;
+const words=s=>s.split(" ").map(w=>`<span class="w">${w} </span>`).join("");
+const eq=`<span class="eq" aria-hidden="true">${[...Array(9)].map((_,i)=>`<i style="animation-delay:-${i*.17}s"></i>`).join("")}</span>`;
+const ib=(label,icon,attr,style="",cls="",f)=>`<button class="ib ${cls}" style="${style}" aria-label="${label}" ${attr}>${ph(icon,f)}</button>`;
+const PIPE=["Upload","Parse","Explain","Voice"];
+const STEPS=["A file, a link or a share arrives.","The page is read in order and figures are cropped.","Only here may the AI reword anything.","The result is spoken, and you can cut in."];
+const SENT="So the first real stage is not voice. It is layout understanding.";
+const ASK="wait, explain this layout part in simple words";
+const ANS="The app first understands the page: what is a heading, what is a diagram, what is code. Only then does it start reading.";
+const BOOKS=[["The Art of Thinking","PDF, pages missing, 62%","c"],["Why Sleep Sets Memory","Web article, 15%","d"],["Designing for Failure","EPUB, 81%","b"]];
+const MEM={Saved:[["Stage one takes whatever arrives: a file, a link, or a share.","useful for system design","Not tested"],["Figure 2.1, the ingestion pipeline","they ask this in interviews","Shaky"],["Only the third stage may reword the author.","this is the whole idea","Solid"],["Listening back helps you remember longer.","want to hear this again","Revisit"]],
+ Questions:[["Why may only the third stage rewrite?","Because the author's words are the product.","From book"],[ASK,"The page is understood first, then read.","From book"],["What is the fastest TTS latency now?","Checked outside the book.","Web"]],
+ Missed:[["Figure 2.4 axis labels","Too blurry to read, so nothing was guessed.","Unreadable"],["The Art of Thinking, pages 97 to 120","A paywall stopped the import.","Partial"],["Chapter 3 bibliography","You said “skip this part”.","Skipped"]]};
+
+const bar=()=>`<div class="row" style="padding:22px 16px 6px">${ib("Back","arrow-left",'data-go="lib"')}<button data-go="chapters" style="flex:1;text-align:left;min-height:44px;line-height:1.2"><b>How Systems Hold Up</b><br><span style="font-size:13px">Chapter 2 ${ph("caret-down")}</span></button><button class="pill" data-mode>${S.mode}</button>${ib("Reading settings","sliders-horizontal",'data-go="set"')}</div>`;
+const dock=()=>`<div class="dock">${ib("Repeat","arrow-counter-clockwise",'data-say="Repeats this sentence"',"","pill")}${ib(S.playing?"Pause":"Play",S.playing?"pause":"play","data-play","width:64px;height:64px","pill",1)}${ib("Speak","microphone",'data-go="listen"',"","mic",1)}${ib("Skip","skip-forward",'data-say="Skipped. Logged under Missed"',"","pill",1)}</div>`;
+const tabs=on=>`<div class="tabs"><button class="${on=="lib"?"on":""}" data-go="lib">Books</button><button class="${on=="mem"?"on":""}" data-go="mem">Memory</button></div>`;
+const sheet=(under,title,inner,back)=>`${under}<button class="shade" aria-label="Close" data-go="${back}"></button><div class="sheet"><h2>${title}</h2>${inner}</div>`;
+const who=text=>`<div class="row" style="padding:0 24px;min-height:44px">${eq}<b>${text}</b></div>`;
+
+const V={
+lib:()=>`<div class="scr paper"><div class="blue" style="padding:28px 24px 24px;border-radius:0 0 44px 44px;flex:none">
+ <div class="row" style="justify-content:space-between"><b style="font-size:18px">Your books</b>${ib("Add a book","plus",'data-go="add"',"background:var(--c);color:var(--ink)")}</div>
+ <h1 style="margin:24px 0 12px">How Systems Hold Up</h1><p>Chapter 2, ingestion is the hard part</p>
+ <div style="height:14px;border-radius:7px;background:rgba(255,255,255,.25);margin:16px 0"><div style="width:40%;height:100%;border-radius:7px;background:var(--c)"></div></div>
+ <button class="cta" data-go="read" style="background:#fff;color:var(--ink);font-size:24px">${ph("play",1)} Resume, 18 min</button></div>
+ <div class="grow col" style="gap:0">${BOOKS.map(b=>`<button class="band" data-go="read" style="background:var(--${b[2]})"><div style="font-size:28px;font-weight:800;line-height:1.1">${b[0]}</div><div>${b[1]} read</div></button>`).join("")}</div>${tabs("lib")}</div>`,
+empty:()=>`<div class="scr blue"><div class="grow col pad" style="justify-content:flex-end;gap:18px;padding-bottom:20px"><h1>Nothing to read yet</h1><p style="font-size:20px">Add a book, or share a PDF or link from any app.</p><button class="cta" data-go="add" style="background:var(--c);color:var(--ink)">${ph("plus")} Add a book</button></div>${tabs("lib")}</div>`,
+add:()=>sheet(V.lib(),"Add a book",[["file-arrow-up","Upload a PDF or EPUB",'data-say="Opens the Android file picker"'],["link","Paste a web link",'data-say="Opens a link box"'],["books","Try a sample book",'data-go="read"']].map(a=>`<button class="line" ${a[2]}><span style="font-size:26px">${ph(a[0])}</span>${a[1]}</button>`).join("")+`<p style="font-size:13px">You can also share a PDF or link from any app.</p>`,"lib"),
+read:()=>`<div class="scr blue">${bar()}<div class="grow col pad" style="justify-content:center;gap:24px">
+ <p style="font-size:20px;opacity:.6">A page can carry a chart, a caption, a footnote and a code sample. <button class="cite" data-go="cite">[12]</button></p><p class="big" data-live>${words(SENT)}</p></div>
+ ${S.mode=="Busy"?`<p class="pad" style="font-size:14px">Busy mode: no questions, keeps reading.</p>`:""}
+ <div class="row" style="padding:0 24px">${eq}<b style="flex:1;line-height:1.2">The author, word for word</b><button class="pill" data-go="explain">Figure next</button></div>${dock()}</div>`,
+explain:()=>`<div class="scr tan flood">${bar()}<div class="grow col pad"><b>The AI is talking, not the author</b>
+ <p style="font-size:27px;line-height:1.15;font-weight:800">Picture a four-stage assembly line. Only the third stage may reword the author.</p><div class="col" style="gap:8px">${PIPE.map((p,i)=>`<div class="step ${i==1?"on":""}">${p}</div>`).join("")}</div></div>
+ ${S.mode=="Busy"?who("Busy: back to the book shortly"):`<div class="row" style="padding:0 24px">${eq}<button class="pill" data-go="walk">Walk me through</button><button class="pill" data-go="code">Keep reading</button></div>`}${dock()}</div>`,
+walk:()=>`<div class="scr tan">${bar()}<div class="grow col pad"><b>Step ${S.step+1} of 4</b><div class="col" style="gap:8px">${PIPE.map((p,i)=>`<button class="step ${i==S.step?"on":""}" data-step="${i}">${p}</button>`).join("")}</div><p style="font-size:26px;line-height:1.2;font-weight:600">${STEPS[S.step]}</p></div>
+ <div class="row" style="padding:0 24px">${eq}<button class="pill" data-step="${(S.step+1)%4}">Next step</button><button class="pill" data-go="code">Keep reading</button></div>${dock()}</div>`,
+code:()=>`<div class="scr tan">${bar()}<div class="grow col pad"><b>The AI is talking, not the author</b><p style="font-size:26px;line-height:1.15;font-weight:800">${S.literal?"Reading the code as written.":"This loop reads normal text straight out, and pauses to explain everything else."}</p>
+ <pre class="code">for (final block in chapter.blocks) {
+  if (block.isVerbatim) {
+    narrator.stream(block, voiceA);
+  } else {
+    narrator.pauseAt(block);
+    explain(block, voiceB);
+  }
+}</pre><div class="row"><button class="pill" data-literal>${S.literal?"Explain it":"Read the code"}</button><button class="pill" data-go="read">Back to the book</button></div></div>${who("Explaining code")}${dock()}</div>`,
+listen:()=>`<div class="scr lime flood">${bar()}<div class="grow col pad" style="align-items:center;justify-content:center;gap:56px;text-align:center"><h1>I'm listening</h1><button class="ib pulse" aria-label="Finish speaking" data-go="answer" style="width:150px;height:150px;font-size:70px;background:var(--ink);color:#fff">${ph("microphone",1)}</button><p style="font-size:20px">Ask your question.<br>The book is paused on your sentence.</p></div><button class="cta" data-go="read" style="margin:0 24px 24px;width:auto">Never mind</button></div>`,
+answer:()=>`<div class="scr lime">${bar()}<div class="grow col pad" style="gap:16px"><p style="font-size:32px;line-height:1.1;font-weight:800">“${ASK}”</p><p style="font-size:22px" data-live>${words(ANS)}</p><div class="row"><b style="flex:1">From the book, page 31</b><button class="pill" data-say="Saved, with your reason">${ph("bookmark-simple")} Save</button></div>
+ <div class="drain"></div><p>Say more, or stay quiet and the book continues.</p><button class="pill" data-go="web" style="align-self:flex-start">“What's the latest figure?”</button></div>${dock()}</div>`,
+web:()=>`<div class="scr lilac flood">${bar()}<div class="grow col pad" style="align-items:center;justify-content:center;gap:28px;text-align:center"><div class="spinner" role="progressbar" aria-label="Searching the web"></div><h2>Checking outside the book</h2><p style="font-size:18px">This answer will not come from the author.</p></div><button class="cta" data-go="answer" style="margin:0 24px 24px;width:auto">Cancel</button></div>`,
+chapters:()=>sheet(V.read(),"Chapters",[["1. Why books break","Done"],["2. Ingestion is the hard part","40%"],["3. Voices that wait","Not started"],["4. Making it stick","Not started"]].map((c,i)=>`<button class="line ${i==1?"on":""}" data-go="read"><span style="flex:1">${c[0]}</span><span style="font-size:13px">${c[1]}</span></button>`).join("")+`<button class="pill" data-go="mem" style="align-self:flex-start">1 skipped, 1 unreadable</button>`,"read"),
+cite:()=>sheet(V.read(),"Citation 12",`<p style="font-size:18px">Sample reference: K. Menon, <i>Designing for Failure</i>, chapter 4.</p><p style="font-size:14px">Citations are skipped while reading unless you ask to hear them.</p><button class="cta" data-say="Reads the citation aloud">Read it to me</button>`,"read"),
+set:()=>{const seg=(k,opts,cur)=>`<div class="col" style="gap:6px"><b style="font-size:14px">${k}</b><div class="seg">${opts.map(o=>`<button class="${o==cur?"on":""}" aria-pressed="${o==cur}" data-pref="${k}|${o}">${o}</button>`).join("")}</div></div>`;const P=S.prefs;
+ return sheet(V.read(),"Reading settings",seg("Save for",["This book","Always"],P["Save for"])+seg("Mode",["Normal","Busy"],S.mode)+seg("Speed",["0.8x","1x","1.25x"],P.Speed)+seg("Diagrams",["Overview","Step by step"],P.Diagrams)+`<p style="font-size:13px">Or just say it: “read a bit slower”.</p>`,"back")},
+mem:()=>{const items=MEM[S.tab],n=items.length;return `<div class="scr paper"><div class="col" style="padding:28px 24px 14px;flex:none"><h1>Memory</h1><div class="row">${Object.keys(MEM).map(k=>`<button class="pill" style="${k==S.tab?"background:var(--ink);color:#fff":""}" data-tab="${k}">${k}</button>`).join("")}</div></div>
+ <div class="grow" style="position:relative;overflow:hidden">${items.map((m,i)=>{const d=(i-S.card%n+n)%n;return `<button class="card" data-next style="background:var(--${"cbde"[i]});z-index:${n-d};transform:translateY(${8+d*24}px) scale(${1-d*.05}) rotate(${d?(d%2?3:-3):0}deg)"><b>${m[2]}</b><span style="font-size:30px;line-height:1.1;font-weight:800">${m[0]}</span><span>${m[1]}</span></button>`}).join("")}</div>
+ <p style="text-align:center;font-size:14px;padding-bottom:8px">Tap the card for the next one</p><button class="cta" data-go="recall" style="margin:0 16px;width:auto;background:var(--a)">${ph("microphone",1)} Quiz me, 2 minutes</button>${tabs("mem")}</div>`},
+recall:()=>`<div class="scr lilac flood"><div class="row" style="padding:22px 16px 6px">${ib("Stop quiz","x",'data-go="mem"')}<b>Question 1 of 4</b></div><div class="grow col pad" style="justify-content:center;gap:20px"><p class="big">You saved the pipeline figure for interviews. Explain its four stages to me.</p><p>In your own words.</p></div><button class="ib pulse" aria-label="Done answering" data-go="feedback" style="width:110px;height:110px;font-size:52px;background:var(--ink);color:#fff;align-self:center;margin-bottom:56px">${ph("microphone",1)}</button></div>`,
+feedback:()=>`<div class="scr lime flood"><div class="grow col pad" style="justify-content:center;gap:20px"><h1>Almost there</h1><p style="font-size:24px">You got upload, parse and voice.</p><p style="font-size:24px"><b>Missed:</b> the third stage, the only one allowed to reword the author.</p><p>Marked as <b>Shaky</b>. I'll ask again later.</p></div><div class="col" style="padding:0 24px 24px"><button class="cta" data-go="recall">Next question</button><button class="pill" data-go="mem">Finish</button></div></div>`
+};
+const NAMES={lib:"Library",empty:"Empty",add:"Add",read:"Reading",explain:"Figure",walk:"Walkthrough",code:"Code",listen:"Listening",answer:"Answer",web:"Web check",chapters:"Chapters",cite:"Citation",set:"Settings",mem:"Memory",recall:"Quiz",feedback:"Feedback"};
+
+const phone=document.getElementById("phone"),toast=document.getElementById("toast"),jump=document.getElementById("jump"),root=document.documentElement;
+jump.innerHTML=Object.entries(NAMES).map(([k,n])=>`<button data-jump="${k}">${n}</button>`).join("");
+let last="",timer;
+function draw(){phone.innerHTML=V[S.screen]();
+ /* replay entrance motion only when the screen changes */
+ if(S.screen===last) phone.querySelectorAll(".scr,.sheet").forEach(e=>e.style.animation="none"); last=S.screen;
+ phone.className=S.playing?"":"paused";
+ document.querySelectorAll("[data-jump]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.jump===S.screen));
+ document.querySelectorAll("[data-pal]:not(html)").forEach(b=>b.setAttribute("aria-pressed",b.dataset.pal===root.dataset.pal));}
+function say(m){toast.textContent=m;toast.classList.add("on");clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove("on"),2000)}
+function go(to){if(to==="back")to=S.back;if(to==="set")S.back=S.screen;if(to==="read")S.playing=true;if(to==="walk")S.step=0;S.screen=to}
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.say)return say(d.say);
+ if(d.pal)root.dataset.pal=d.pal;
+ else if(d.jump)S.screen=d.jump;
+ else if(d.go)go(d.go);
+ else if("play" in d)S.playing=!S.playing;
+ else if("mode" in d){S.mode=S.mode==="Normal"?"Busy":"Normal";say(S.mode==="Busy"?"Busy: no questions, keeps reading":"Normal: asks before walking through figures")}
+ else if("literal" in d)S.literal=!S.literal;
+ else if(d.step)S.step=+d.step;
+ else if(d.pref){const[k,v]=d.pref.split("|");k==="Mode"?S.mode=v:S.prefs[k]=v}
+ else if(d.tab){S.tab=d.tab;S.card=0}
+ else if("next" in d)S.card++;
+ else return;
+ draw()});
+/* words light up as they are "read" */
+setInterval(()=>{if(!S.playing)return;const w=[...phone.querySelectorAll("[data-live] .w")].find(x=>!x.classList.contains("lit"));if(w)w.classList.add("lit")},200);
+function fit(){const s=Math.max(.5,Math.min(1,(innerHeight-[...document.querySelectorAll("nav")].reduce((h,n)=>h+n.offsetHeight+10,20))/844,(innerWidth-20)/390)),f=document.getElementById("fit");phone.style.transform=`scale(${s})`;f.style.width=390*s+"px";f.style.height=844*s+"px"}
+root.dataset.pal=location.hash.includes("warm")?"warm":"cool";
+addEventListener("resize",fit);draw();fit();
+if(location.hash.startsWith("#all")){document.body.classList.add("all");for(const k in V){S.screen=k;const d=document.createElement("div");d.className="shot";d.innerHTML=V[k]();document.body.append(d)}}
+</script>
+</body>
+</html>

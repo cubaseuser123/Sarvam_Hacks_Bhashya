@@ -17,3 +17,5 @@ The screens work and data is saved on the device. Voice, answers and book parsin
 flutter test
 flutter build apk --debug
 ```
+
+`theme/` holds the clickable design history, from the first directions to the current look.

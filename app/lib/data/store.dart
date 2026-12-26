@@ -43,7 +43,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Palette get pal => switch (prefs.colours) {
-    Colours.wood => Palette.wood,
+    Colours.wood => prefs.dark ? Palette.woodDark : Palette.wood,
     Colours.royal => Palette.royal,
     Colours.peacock => Palette.peacock,
     Colours.saffron => Palette.saffron,

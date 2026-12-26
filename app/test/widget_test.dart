@@ -1,3 +1,4 @@
+import 'package:bhashya/theme.dart';
 import 'package:bhashya/data/models.dart';
 import 'package:bhashya/data/store.dart';
 import 'package:bhashya/icons.dart';
@@ -48,6 +49,7 @@ void main() {
     final first = await AppStore.load();
     first.addBook('notes.pdf', 'PDF, waiting to be processed');
     first.updatePrefs((p) => p.colours = Colours.saffron);
+    first.updatePrefs((p) => p.dark = true);
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     first.remember(MemoryItem(kind: MemoryKind.saved, text: 'a line', note: 'n', tag: ''));
     await Future<void>.delayed(Duration.zero);
@@ -55,6 +57,7 @@ void main() {
     final second = await AppStore.load();
     expect(second.books.first.title, 'notes.pdf');
     expect(second.prefs.colours, Colours.saffron);
+    expect(second.prefs.dark, isTrue);
     expect(second.memory.where((m) => m.text == 'a line'), hasLength(1));
   });
 
@@ -218,8 +221,12 @@ void main() {
     await tap(tester, find.text('Settings'));
     expect(find.text('Save for'), findsOneWidget);
     expect(find.text('Diagrams'), findsOneWidget);
+    await tap(tester, find.text('Dark'));
+    expect(store.pal, Palette.woodDark);
     await tap(tester, find.text('Peacock'));
     expect(store.prefs.colours, Colours.peacock);
+    // Only Wood has a night version.
+    expect(find.text('Appearance'), findsNothing);
 
     await tap(tester, find.byIcon(Ph.arrowLeft));
     await tap(tester, find.byIcon(Ph.arrowLeft));

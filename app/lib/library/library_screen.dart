@@ -147,12 +147,17 @@ class EmptyLibrary extends StatelessWidget {
 
 /// One level of the bookcase: the books, the two side walls and the plank they stand on.
 class _ShelfRow extends StatelessWidget {
-  const _ShelfRow({required this.books, required this.columns, required this.top});
+  const _ShelfRow({required this.books, required this.columns, required this.top, required this.dim});
   final List<Widget> books;
   final int columns;
 
   /// The first level also draws the top rail.
   final bool top;
+
+  /// Shades the timber on a dark page.
+  final bool dim;
+
+  Color _tone(Color timber) => dim ? Color.lerp(timber, Colors.black, .3)! : timber;
 
   static const _wood = Color(0xFFA9713F);
   static const _light = Color(0xFFCB955C);
@@ -164,15 +169,15 @@ class _ShelfRow extends StatelessWidget {
     return Column(
       children: [
         Container(
-          color: _wood,
+          color: _tone(_wood),
           padding: EdgeInsets.fromLTRB(8, top ? 10 : 0, 8, 0),
           child: DecoratedBox(
             // Darker just under the plank above.
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [_shade, _back],
+                colors: [_tone(_shade), _tone(_back)],
                 stops: [0, .3],
               ),
             ),
@@ -190,12 +195,12 @@ class _ShelfRow extends StatelessWidget {
         ),
         Container(
           height: 14,
-          decoration: const BoxDecoration(
-            borderRadius: BorderRadius.all(Radius.circular(2)),
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.all(Radius.circular(2)),
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [_light, _light, _shade],
+              colors: [_tone(_light), _tone(_light), _tone(_shade)],
               stops: [0, .45, 1],
             ),
           ),
@@ -262,6 +267,7 @@ class LibraryScreen extends StatelessWidget {
                     itemCount: levels,
                     itemBuilder: (context, level) => _ShelfRow(
                       top: level == 0,
+                      dim: pal.dark,
                       columns: columns,
                       books: [
                         for (final book in store.books.skip(level * columns).take(columns))

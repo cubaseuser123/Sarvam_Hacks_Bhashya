@@ -148,6 +148,9 @@ class SettingsForm extends StatelessWidget {
             p.depth,
             (p, v) => p.depth = v,
           ),
+          // The other sets come in one version each.
+          if (p.colours == Colours.wood)
+            choice('Appearance', {'Light': false, 'Dark': true}, p.dark, (p, v) => p.dark = v),
           choice(
             'Colours',
             {

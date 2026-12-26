@@ -50,9 +50,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
       listenable: Listenable.merge([c, widget.store]),
       builder: (context, _) {
         final pal = widget.store.pal;
-        // Light sets flood the screen with a colour per state; the dark one stays navy.
+        // Light sets flood the screen with a colour per state; dark ones stay dark.
         final (background, foreground) = switch (c.view) {
-          ReaderView.read => (pal.dark ? Palette.royalReading : pal.a, Palette.onA),
+          ReaderView.read => (pal.reading, Palette.onA),
           ReaderView.figure || ReaderView.walk || ReaderView.code => (pal.dark ? pal.panel : pal.b, pal.ink),
           ReaderView.listen || ReaderView.answer => (pal.dark ? pal.paper : pal.c, pal.ink),
           ReaderView.web => (pal.dark ? pal.panel : pal.d, pal.ink),

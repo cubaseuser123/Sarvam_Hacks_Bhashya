@@ -102,6 +102,9 @@ class Prefs {
   bool saveAlways = false;
 
   Colours colours = Colours.wood;
+
+  /// The night version of [Colours.wood].
+  bool dark = false;
   Mode mode = Mode.normal;
   double speed = 1;
   Depth depth = Depth.zoom0;
@@ -113,6 +116,7 @@ class Prefs {
     'name': name,
     'save_always': saveAlways,
     'theme': colours.name,
+    'dark': dark,
     'mode': mode.name,
     'speed': speed,
     'depth': depth.name,
@@ -124,6 +128,7 @@ class Prefs {
     ..saveAlways = j['save_always'] as bool
     // A new key, so phones holding an earlier build's choice move to the new default once.
     ..colours = Colours.values.asNameMap()[j['theme']] ?? Colours.wood
+    ..dark = j['dark'] as bool? ?? false
     ..mode = Mode.values.byName(j['mode'] as String)
     // Earlier builds saved a named pace.
     ..speed =

@@ -225,10 +225,7 @@ class HomeTabs extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: pal.dark ? pal.hero : pal.ink,
-        borderRadius: BorderRadius.circular(32),
-      ),
+      decoration: BoxDecoration(color: pal.ink, borderRadius: BorderRadius.circular(32)),
       child: Stack(
         children: [
           Positioned.fill(
@@ -255,7 +252,7 @@ class HomeTabs extends StatelessWidget {
                       onTap: () => onTab(i),
                       height: 52,
                       padding: const EdgeInsets.symmetric(horizontal: 4),
-                      fg: i == index ? pal.on(_picked) : (pal.dark ? pal.ink : pal.paper),
+                      fg: i == index ? pal.on(_picked) : pal.paper,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(name, style: txt(18, weight: 800)),

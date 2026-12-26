@@ -5,34 +5,27 @@ import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
 import '../library/library_screen.dart';
-import '../memory/recall_screen.dart';
 import '../profile/profile_screen.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-/// The front screen: the book in hand, the rest of the shelf, and what there is to quiz.
+/// The front screen: a greeting, the book in hand, and what was read before it.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({
-    super.key,
-    required this.store,
-    required this.openBook,
-    required this.onLibrary,
-    required this.onMemory,
-  });
+  const HomeScreen({super.key, required this.store, required this.openBook, required this.onLibrary});
   final AppStore store;
   final ValueChanged<Book> openBook;
-  final VoidCallback onLibrary, onMemory;
+  final VoidCallback onLibrary;
 
   @override
   Widget build(BuildContext context) {
     final current = store.current;
     if (current == null) return EmptyLibrary(store: store, openBook: openBook);
     final pal = store.pal;
-    final others = [
+    // Books already started, apart from the one in hand.
+    final previous = [
       for (final b in store.books)
-        if (b != current) b,
+        if (b != current && b.progress > 0) b,
     ];
-    final saved = store.itemsOf(MemoryKind.saved).length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: pal.overPaper,
@@ -65,15 +58,27 @@ class HomeScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                const SizedBox(height: 40),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      Text('Hello User', style: txt(40, weight: 800, height: 1.05, spacing: -.8)),
+                      Text('Pick up where you left off?', style: txt(18)),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _resume(context, current),
-                if (others.isNotEmpty) ...[
-                  const SizedBox(height: 20),
+                if (previous.isNotEmpty) ...[
+                  const SizedBox(height: 28),
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
                     child: Row(
                       children: [
-                        Expanded(child: Text('Your books', style: txt(20, weight: 800))),
+                        Expanded(child: Text('Previous reads', style: txt(20, weight: 800))),
                         Btn.pill('See all', color: Colors.transparent, fg: pal.ink, onTap: onLibrary),
                       ],
                     ),
@@ -84,22 +89,22 @@ class HomeScreen extends StatelessWidget {
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       clipBehavior: Clip.none,
-                      itemCount: others.length,
+                      itemCount: previous.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 12),
                       itemBuilder: (context, i) => SizedBox(
                         width: 132,
                         child: BookCover(
-                          book: others[i],
-                          color: coverColor(store, others[i]),
-                          fg: pal.on(coverColor(store, others[i])),
-                          onTap: () => openBook(others[i]),
-                          onLongPress: () => confirmRemove(context, store, others[i]),
+                          book: previous[i],
+                          percentOnly: true,
+                          color: coverColor(store, previous[i]),
+                          fg: pal.on(coverColor(store, previous[i])),
+                          onTap: () => openBook(previous[i]),
+                          onLongPress: () => confirmRemove(context, store, previous[i]),
                         ),
                       ),
                     ),
                   ),
                 ],
-                if (saved > 0) ...[const SizedBox(height: 20), _quiz(context, saved)],
               ],
             ),
           ),
@@ -111,7 +116,7 @@ class HomeScreen extends StatelessWidget {
   Widget _resume(BuildContext context, Book book) {
     final pal = store.pal;
     final fg = pal.on(pal.hero);
-    final accent = pal.dark ? pal.e : pal.c;
+    final accent = pal.c;
     return GestureDetector(
       onLongPress: () => confirmRemove(context, store, book),
       child: Container(
@@ -153,20 +158,14 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Btn(
+                  Btn.icon(
+                    Ph.play,
+                    label: 'Resume',
                     color: accent,
                     fg: pal.on(accent),
-                    height: 52,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    size: 64,
+                    iconSize: 26,
                     onTap: () => openBook(book),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 8,
-                      children: [
-                        if (book.sample) const Icon(Ph.play, size: 18),
-                        Text(book.sample ? 'Resume' : 'Not ready yet', style: txt(18, weight: 800)),
-                      ],
-                    ),
                   ),
                 ],
               ),
@@ -175,40 +174,6 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _quiz(BuildContext context, int saved) {
-    final pal = store.pal;
-    return Btn(
-      radius: 24,
-      color: pal.dark ? pal.panel : pal.soft,
-      fg: pal.ink,
-      padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
-      onTap: onMemory,
-      child: Row(
-        spacing: 12,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(saved == 1 ? '1 line saved' : '$saved lines saved', style: txt(18, weight: 800)),
-                Text('Quiz yourself on them', style: txt(14)),
-              ],
-            ),
-          ),
-          Btn.icon(
-            Ph.mic,
-            label: 'Quiz me',
-            color: pal.a,
-            fg: pal.on(pal.a),
-            size: 56,
-            onTap: () =>
-                Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RecallScreen(store: store))),
-          ),
-        ],
       ),
     );
   }

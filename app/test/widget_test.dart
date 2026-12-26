@@ -126,7 +126,7 @@ void main() {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));
     await settle(tester);
-    await tap(tester, find.text('Resume'));
+    await tap(tester, find.byIcon(Ph.play));
     await tap(tester, find.byIcon(Ph.sliders));
     await tester.ensureVisible(find.byType(Slider));
     await tester.pump();
@@ -144,7 +144,7 @@ void main() {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));
     await settle(tester);
-    await tap(tester, find.text('Resume'));
+    await tap(tester, find.byIcon(Ph.play));
     await settle(tester, 8000);
     final reached = store.current!.cursor;
     expect(reached, greaterThan(0));
@@ -159,7 +159,7 @@ void main() {
     final store = await AppStore.load();
     await tester.pumpWidget(BhashyaApp(store: store));
     await settle(tester);
-    await tap(tester, find.text('Resume'));
+    await tap(tester, find.byIcon(Ph.play));
     await tap(tester, find.text('Figure next'));
     await tap(tester, find.text('Normal'));
     await settle(tester, 6000);
@@ -190,7 +190,7 @@ void main() {
       await settle(tester);
 
       // Reader and its states.
-      await tap(tester, find.text('Resume'));
+      await tap(tester, find.byIcon(Ph.play));
       expect(find.text('The author, word for word'), findsOneWidget);
       await tap(tester, find.text('[12]'));
       await tap(tester, find.text('Read it to me'));

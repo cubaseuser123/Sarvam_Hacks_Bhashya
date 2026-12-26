@@ -8,10 +8,10 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'add_sheet.dart';
 
-/// A book keeps its cover colour wherever it is shown. The dark set keeps to moss, beige and rosy.
+/// A book keeps its cover colour wherever it is shown.
 Color coverColor(AppStore store, Book book) {
   final pal = store.pal;
-  final colors = pal.dark ? [pal.c, pal.d, pal.e] : [pal.c, pal.d, pal.b, pal.e];
+  final colors = [pal.c, pal.d, pal.b, pal.e];
   return colors[store.books.indexOf(book) % colors.length];
 }
 
@@ -42,8 +42,10 @@ class BookCover extends StatelessWidget {
     required this.fg,
     this.onTap,
     this.onLongPress,
+    this.percentOnly = false,
   });
   final Book book;
+  final bool percentOnly;
   final Color color, fg;
   final VoidCallback? onTap, onLongPress;
 
@@ -81,7 +83,9 @@ class BookCover extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  book.sample ? '${(book.progress * 100).round()}% read' : 'Not ready yet',
+                  book.sample
+                      ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
+                      : 'Not ready yet',
                   maxLines: 1,
                   style: txt(13),
                 ),

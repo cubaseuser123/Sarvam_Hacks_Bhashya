@@ -102,12 +102,7 @@ class _HomeState extends State<Home> {
             controller: _pages,
             onPageChanged: (tab) => setState(() => _tab = tab),
             children: [
-              HomeScreen(
-                store: store,
-                openBook: _openBook,
-                onLibrary: () => _slideTo(1),
-                onMemory: () => _slideTo(2),
-              ),
+              HomeScreen(store: store, openBook: _openBook, onLibrary: () => _slideTo(1)),
               LibraryScreen(store: store, openBook: _openBook),
               MemoryScreen(
                 store: store,

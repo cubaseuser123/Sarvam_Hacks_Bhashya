@@ -44,24 +44,24 @@ class Palette {
   /// Status bar icons over a [paper] page.
   SystemUiOverlayStyle get overPaper => dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
 
-  /// Teal water, moss, beige and lotus pink, after a painted lily pond.
+  /// Navy, gold and deep red, after a painted palace ceiling.
   static const royal = Palette(
-    Color(0xFFD3968C),
-    Color(0xFFD3968C),
-    Color(0xFF839958),
-    Color(0xFFF7F4D5),
-    Color(0xFFD3968C),
-    Color(0xFFF7F4D5),
-    Color(0xFF286775),
-    Color(0xFF274B3D),
-    hero: Color(0xFF274B3D),
-    panel: Color(0xFF105666),
-    deep: Color(0xFF08281B),
+    Color(0xFFE69D31),
+    Color(0xFFDEA959),
+    Color(0xFFE69D31),
+    Color(0xFFF3E2BC),
+    Color(0xFF8C0D10),
+    Color(0xFFF6E7C6),
+    Color(0xFF041B2A),
+    Color(0xFF123C56),
+    hero: Color(0xFF8C0D10),
+    panel: Color(0xFF0A2938),
+    deep: Color(0xFF041B2A),
     dark: true,
   );
 
-  /// The deeper water behind the author's words in [royal].
-  static const royalReading = Color(0xFF105666);
+  /// The lighter navy behind the author's words in [royal].
+  static const royalReading = Color(0xFF083248);
 
   static const saffron = Palette(
     Color(0xFFC4381A),

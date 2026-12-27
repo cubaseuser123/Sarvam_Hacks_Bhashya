@@ -92,6 +92,13 @@ class Link extends VoiceEvent {
   final LinkState state;
 }
 
+/// The server says this belongs in Memory: asked to be saved, or a question not answered.
+class Remembered extends VoiceEvent {
+  const Remembered(this.kind, this.text, this.note);
+  final MemoryKind kind;
+  final String text, note;
+}
+
 /// Something worth telling the listener, such as a failure.
 class Notice extends VoiceEvent {
   const Notice(this.message);

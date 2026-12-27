@@ -23,11 +23,22 @@ const voiceStyles = {
 
 /// One piece of a chapter from the server: a sentence, a heading, a figure or a code sample.
 class Block {
-  const Block(this.id, this.type, this.text, {this.explanation, this.code, this.steps = const {}});
+  const Block(
+    this.id,
+    this.type,
+    this.text, {
+    this.explanation,
+    this.code,
+    this.image,
+    this.steps = const {},
+  });
   final String id, type, text;
 
   /// What the AI says about a figure or code sample.
   final String? explanation, code;
+
+  /// The figure's picture, as a path on the server.
+  final String? image;
 
   /// The words for each highlighted region of a figure.
   final Map<String, String> steps;
@@ -41,6 +52,7 @@ class Block {
       j['raw_text'] as String? ?? '',
       explanation: (figure?['zoom0_text'] ?? code?['purpose_explanation']) as String?,
       code: code?['raw_code'] as String?,
+      image: j['asset_url'] as String?,
       steps: {
         for (final s in (figure?['zoom1_steps'] as List? ?? const []).cast<Map<String, dynamic>>())
           s['region_id'] as String: s['text'] as String,

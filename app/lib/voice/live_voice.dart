@@ -37,6 +37,9 @@ VoiceEvent? parseServerMessage(String text) {
       case 'quiz_result':
         final mastery = Mastery.values.asNameMap()[j['mastery']];
         return mastery == null ? null : QuizGraded(j['id'] as String, mastery);
+      case 'memory':
+        final kind = MemoryKind.values.asNameMap()[j['kind']];
+        return kind == null ? null : Remembered(kind, j['text'] as String, j['note'] as String? ?? '');
       case 'error_notice':
         return Notice(j['message'] as String);
       case 'action_event':

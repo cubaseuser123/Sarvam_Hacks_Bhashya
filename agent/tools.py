@@ -354,6 +354,7 @@ def register_voice_tools(llm, narrator):
             status="ok",
         )
         await narrator._play_earcon("listening_saved")
+        await narrator.send_memory("saved", narrator.block_words(block_id), spoken_reason or "You asked to save this.")
         ev_id = ev.get("event_id") if isinstance(ev, dict) else ""
         ev_label = ev.get("label") if isinstance(ev, dict) else "Saved a passage"
         await emit_action_event(narrator, ev_id, ev_label or "Saved a passage", status="ok")

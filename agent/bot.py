@@ -16,6 +16,7 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from agent import get_adapter
 from agent.audio import DEFAULT_VOICE_PACK, resolve_voices
 from agent.narrator import BookNarrator
+from agent.tools import build_tools_schema, register_voice_tools
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -28,7 +29,12 @@ SYSTEM_PROMPT = (
     "and English technical terms in Latin script. "
     "When explaining diagrams, follow the execution and data flow step by step, "
     "call out side dependencies, decision branches, and loops, and never describe "
-    "pixel positions or guess unreadable labels."
+    "pixel positions or guess unreadable labels. "
+    "Use your registered tools when appropriate: call save_passage when asked to save or bookmark, "
+    "set_preference for pace/mode/diagram_depth/explanation_language changes, navigate for continue/repeat/skip/jump, "
+    "diagram_action or code_action or read_citation for block actions, web_search only when asked for "
+    "outside or up-to-date facts, and start_recall/record_recall_result during quizzes. "
+    "If any tool returns ok=false, clearly tell the listener what failed."
 )
 
 
@@ -67,9 +73,10 @@ async def run_bot(webrtc_connection):
         ),
     )
 
-    context = LLMContext()
+    context = LLMContext(tools=build_tools_schema())
     context_aggregator = LLMContextAggregatorPair(context)
     narrator = BookNarrator(adapter=get_adapter(), api_key=api_key, context=context)
+    register_voice_tools(llm, narrator)
 
     pipeline = Pipeline(
         [

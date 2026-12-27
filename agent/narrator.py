@@ -1095,9 +1095,28 @@ class BookNarrator(FrameProcessor):
                 TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
                 FrameDirection.DOWNSTREAM,
             )
-            if isinstance(raw_pace, str) and raw_pace in ("slow", "normal", "fast"):
+            pace_str = None
+            if isinstance(raw_pace, str) and raw_pace.strip() in (
+                "slow",
+                "normal",
+                "fast",
+                "0.5",
+                "0.75",
+                "1.0",
+                "1.25",
+                "1.5",
+                "1.75",
+                "2.0",
+            ):
+                pace_str = raw_pace.strip()
+            elif isinstance(raw_pace, (int, float)):
+                candidate = str(float(raw_pace))
+                if candidate in ("0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"):
+                    pace_str = candidate
+            if pace_str:
+                self.prefs["pace"] = pace_str
                 try:
-                    await self.adapter.set_preference(self.book_id, "pace", raw_pace, "book")
+                    await self.adapter.set_preference(self.book_id, "pace", pace_str, "book")
                 except Exception as exc:
                     logger.warning("set_preference pace failed: %s", exc)
             return
@@ -1124,18 +1143,35 @@ class BookNarrator(FrameProcessor):
                 ),
                 FrameDirection.DOWNSTREAM,
             )
+            self.prefs["voice_pack"] = self.voice_pack
+            self.prefs["voice_style"] = self.voice_style
+            self.prefs["voice_pitch"] = self.voice_pitch
+            for key_name, key_val in (
+                ("voice_pack", self.voice_pack),
+                ("voice_style", self.voice_style),
+                ("voice_pitch", self.voice_pitch),
+            ):
+                try:
+                    await self.adapter.set_preference(self.book_id, key_name, key_val, "book")
+                except Exception as exc:
+                    logger.warning("set_preference %s failed: %s", key_name, exc)
             return
 
         if msg_type == "set_pitch":
             pitch = msg.get("pitch")
             if pitch in PITCH_PRESETS:
                 self.voice_pitch = pitch
+                self.prefs["voice_pitch"] = pitch
                 await self.push_frame(
                     TTSUpdateSettingsFrame(
                         delta=SarvamTTSService.Settings(pitch=resolve_pitch(pitch))
                     ),
                     FrameDirection.DOWNSTREAM,
                 )
+                try:
+                    await self.adapter.set_preference(self.book_id, "voice_pitch", pitch, "book")
+                except Exception as exc:
+                    logger.warning("set_preference voice_pitch failed: %s", exc)
             return
 
         if msg_type == "diagram_action":

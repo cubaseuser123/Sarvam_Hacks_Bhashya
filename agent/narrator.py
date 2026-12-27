@@ -34,6 +34,14 @@ from agent.audio import (
     resolve_voices,
     synthesize_pcm,
 )
+from agent.blocks import (
+    format_block_context,
+    format_code_speech,
+    format_unavailable_speech,
+    find_region_label,
+    parse_block_command,
+    speak_cached_block_audio,
+)
 from agent.cache import DEFAULT_CACHE_DIR, prose_cache_path, read_cache, write_cache
 from agent.earcons import get_earcon_pcm
 
@@ -117,6 +125,7 @@ def build_context_messages(
     qa_history,
     prefs,
     user_text,
+    active_block=None,
 ):
     lines = []
     lines.append("Book: " + (book_title or "Unknown"))
@@ -135,9 +144,15 @@ def build_context_messages(
         for b in prev_blocks:
             lines.append("- [" + b["block_id"] + "] " + (b.get("raw_text") or ""))
 
+    cur = None
     if 0 <= current_idx < len(blocks):
         cur = blocks[current_idx]
         lines.append("Current block: [" + cur["block_id"] + "] " + (cur.get("raw_text") or ""))
+
+    ctx_block = active_block or cur
+    extra_ctx = format_block_context(ctx_block)
+    if extra_ctx:
+        lines.append(extra_ctx)
 
     if 0 <= current_idx + 1 < len(blocks):
         nxt = blocks[current_idx + 1]
@@ -157,18 +172,28 @@ def build_context_messages(
 
 
 class BookNarrator(FrameProcessor):
-    def __init__(self, adapter, api_key, context, followup_seconds=3.0, cache_dir=DEFAULT_CACHE_DIR):
+    def __init__(
+        self,
+        adapter,
+        api_key,
+        context,
+        followup_seconds=3.0,
+        choice_seconds=2.5,
+        cache_dir=DEFAULT_CACHE_DIR,
+    ):
         super().__init__()
         self.adapter = adapter
         self.api_key = api_key
         self.context = context
         self.followup_seconds = followup_seconds
+        self.choice_seconds = choice_seconds
         self.cache_dir = Path(cache_dir)
 
         self.book_id = "demo_doet"
         self.chapter_idx = 2
         self.state = "IDLE"
         self.mode = "normal"
+        self.diagram_depth = "zoom0"
         self.voice_pack = DEFAULT_VOICE_PACK
         self.voice_style = VOICE_PACKS[DEFAULT_VOICE_PACK]["default_style"]
         self.voice_pitch = "normal"
@@ -182,14 +207,20 @@ class BookNarrator(FrameProcessor):
         self.prefs = {}
         self.current_idx = 0
         self.interrupted_block_id = None
+        self.active_diagram_block = None
+        self.last_code_block = None
+        self.last_citation_block = None
         self.qa_history = []
         self.last_user_question = ""
         self.last_turn_language = "en-IN"
 
         self._soft_paused = False
+        self._choice_block = None
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
+        self._choice_task = None
+        self._block_task = None
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
 
     async def start_reading(self, book_id="demo_doet", chapter_idx=2):
@@ -204,6 +235,7 @@ class BookNarrator(FrameProcessor):
         if pref_res.get("ok"):
             self.prefs = pref_res.get("preferences") or {}
             self.mode = self.prefs.get("mode", "normal")
+            self.diagram_depth = self.prefs.get("diagram_depth", "zoom0")
             self.pace = resolve_pace(self.prefs.get("pace", "normal"))
             pack = self.prefs.get("voice_pack")
             if pack in VOICE_PACKS:
@@ -238,9 +270,13 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._read_task)
         self._cancel_task(self._followup_task)
         self._cancel_task(self._empty_resume_task)
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._block_task)
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
+        self._choice_task = None
+        self._block_task = None
         logger.info(
             "Session Voice A cache summary: hits=%d misses=%d",
             self.cache_hits,
@@ -302,6 +338,153 @@ class BookNarrator(FrameProcessor):
             while self.current_idx < len(self.blocks):
                 block = self.blocks[self.current_idx]
                 block_type = block.get("type")
+
+                if block_type == "citation":
+                    self.last_citation_block = block
+                    self.current_idx += 1
+                    continue
+
+                if block_type == "table":
+                    self.current_idx += 1
+                    continue
+
+                if block_type == "code":
+                    self.last_code_block = block
+                    await self.push_frame(
+                        OutputTransportMessageFrame(
+                            {
+                                "type": "active_block",
+                                "block_id": block["block_id"],
+                                "chapter_idx": self.chapter_idx,
+                                "block_type": "code",
+                                "status": "explained",
+                            }
+                        ),
+                        FrameDirection.DOWNSTREAM,
+                    )
+                    await self._set_state("EXPLAINING_BLOCK")
+                    await self._play_earcon("enter_ai")
+                    await speak_cached_block_audio(
+                        self,
+                        block,
+                        "code_purpose",
+                        format_code_speech(block, literal=False),
+                    )
+                    await self.adapter.update_session_cursor(
+                        self.book_id,
+                        self.chapter_idx,
+                        block["block_id"],
+                        "explained",
+                    )
+                    await self._play_earcon("exit_ai")
+                    await self._set_state("NARRATING_PROSE")
+                    self.current_idx += 1
+                    continue
+
+                if block_type == "diagram":
+                    self.active_diagram_block = block
+                    spec = block.get("diagram_spec") or {}
+                    if spec.get("status") == "unavailable":
+                        await self.push_frame(
+                            OutputTransportMessageFrame(
+                                {
+                                    "type": "active_block",
+                                    "block_id": block["block_id"],
+                                    "chapter_idx": self.chapter_idx,
+                                    "block_type": "diagram",
+                                    "status": "unavailable",
+                                }
+                            ),
+                            FrameDirection.DOWNSTREAM,
+                        )
+                        await self._set_state("EXPLAINING_BLOCK")
+                        await self._play_earcon("blocker_searching")
+                        await speak_cached_block_audio(
+                            self,
+                            block,
+                            "unavail",
+                            format_unavailable_speech(block),
+                        )
+                        await self.adapter.update_session_cursor(
+                            self.book_id,
+                            self.chapter_idx,
+                            block["block_id"],
+                            "unavailable",
+                        )
+                        notes = spec.get("unreadable_notes") or block.get("raw_text") or "Unreadable diagram"
+                        await self.adapter.log_action_event(
+                            self.book_id,
+                            block["block_id"],
+                            "block_unavailable",
+                            detail=str(notes),
+                            status="ok",
+                        )
+                        await self.push_frame(
+                            OutputTransportMessageFrame(
+                                {
+                                    "type": "error_notice",
+                                    "code": "vision_unreadable",
+                                    "message": str(notes),
+                                    "recoverable": True,
+                                }
+                            ),
+                            FrameDirection.DOWNSTREAM,
+                        )
+                        await self._set_state("NARRATING_PROSE")
+                        self.current_idx += 1
+                        continue
+
+                    await self.push_frame(
+                        OutputTransportMessageFrame(
+                            {
+                                "type": "active_block",
+                                "block_id": block["block_id"],
+                                "chapter_idx": self.chapter_idx,
+                                "block_type": "diagram",
+                                "status": "explained",
+                            }
+                        ),
+                        FrameDirection.DOWNSTREAM,
+                    )
+                    await self._set_state("EXPLAINING_BLOCK")
+                    await self._play_earcon("enter_ai")
+                    zoom0_text = spec.get("zoom0_text") or block.get("raw_text") or ""
+                    await speak_cached_block_audio(self, block, "0", zoom0_text)
+
+                    if self.mode == "busy":
+                        await self.adapter.update_session_cursor(
+                            self.book_id,
+                            self.chapter_idx,
+                            block["block_id"],
+                            "explained",
+                        )
+                        await self._play_earcon("exit_ai")
+                        await self._set_state("NARRATING_PROSE")
+                        self.current_idx += 1
+                        continue
+
+                    if self.diagram_depth == "zoom1":
+                        await self._play_zoom1_steps(block)
+                        await self.adapter.update_session_cursor(
+                            self.book_id,
+                            self.chapter_idx,
+                            block["block_id"],
+                            "explained",
+                        )
+                        await self._play_earcon("exit_ai")
+                        await self._set_state("NARRATING_PROSE")
+                        self.current_idx += 1
+                        continue
+
+                    await speak_cached_block_audio(
+                        self,
+                        block,
+                        "prompt",
+                        "Want the step-by-step walkthrough, or keep reading?",
+                    )
+                    await self._start_choice_window(block)
+                    return
+
                 if block_type not in ("heading", "prose_sentence"):
                     self.current_idx += 1
                     continue
@@ -378,9 +561,92 @@ class BookNarrator(FrameProcessor):
 
         await self._set_state("IDLE")
 
+    async def _play_zoom1_steps(self, block):
+        await self._set_state("EXPLAINING_BLOCK")
+        spec = block.get("diagram_spec") or {}
+        steps = spec.get("zoom1_steps") or []
+        for idx in range(len(steps)):
+            step = steps[idx]
+            region_id = step.get("region_id")
+            await self.push_frame(
+                OutputTransportMessageFrame(
+                    {
+                        "type": "highlight_region",
+                        "block_id": block["block_id"],
+                        "region_id": region_id,
+                        "label": find_region_label(spec, region_id),
+                        "bbox": step.get("bbox"),
+                    }
+                ),
+                FrameDirection.DOWNSTREAM,
+            )
+            step_tag = "1_" + str(step.get("step_id") or idx)
+            await speak_cached_block_audio(self, block, step_tag, step.get("text") or "")
+
+    async def _start_choice_window(self, block):
+        self._cancel_task(self._choice_task)
+        self._choice_block = block
+        await self._set_state("INVITING_CHOICE")
+        self._choice_task = asyncio.create_task(self._choice_timer(block))
+
+    async def _choice_timer(self, block):
+        try:
+            await asyncio.sleep(self.choice_seconds)
+        except asyncio.CancelledError:
+            return
+        if self.state == "INVITING_CHOICE":
+            await self.adapter.update_session_cursor(
+                self.book_id,
+                self.chapter_idx,
+                block["block_id"],
+                "explained",
+            )
+            await self._play_earcon("exit_ai")
+            self.current_idx = self._find_block_index(block["block_id"]) + 1
+            self._start_prose_loop()
+
+    async def _run_walkthrough(self, block):
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._read_task)
+        self._choice_task = None
+        self._read_task = None
+        self._soft_paused = False
+        try:
+            await self._play_zoom1_steps(block)
+            await self.adapter.update_session_cursor(
+                self.book_id,
+                self.chapter_idx,
+                block["block_id"],
+                "explained",
+            )
+            await self._play_earcon("exit_ai")
+            self.current_idx = self._find_block_index(block["block_id"]) + 1
+            self._start_prose_loop()
+        except asyncio.CancelledError:
+            return
+
+    async def _speak_once_and_resume(self, block, zoom_tag, text):
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._read_task)
+        self._choice_task = None
+        self._read_task = None
+        self._soft_paused = False
+        try:
+            await self._set_state("EXPLAINING_BLOCK")
+            await self._play_earcon("enter_ai")
+            await speak_cached_block_audio(self, block, zoom_tag, text)
+            await self._play_earcon("exit_ai")
+            self._start_prose_loop()
+        except asyncio.CancelledError:
+            return
+
     async def _soft_pause_prose(self):
         self._cancel_task(self._read_task)
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._block_task)
         self._read_task = None
+        self._choice_task = None
+        self._block_task = None
         self.interrupted_block_id = self._current_block_id()
         self._soft_paused = True
         self._cancel_task(self._empty_resume_task)
@@ -486,16 +752,27 @@ class BookNarrator(FrameProcessor):
                 )
             return
 
+        if msg_type == "diagram_action":
+            if msg.get("action") == "walkthrough" and self.active_diagram_block:
+                self._cancel_task(self._block_task)
+                self._block_task = asyncio.create_task(
+                    self._run_walkthrough(self.active_diagram_block)
+                )
+            return
+
         if msg_type == "jump_to_block":
+            target_book = msg.get("book_id") or self.book_id
             target_chapter = msg.get("chapter_idx", self.chapter_idx)
             target_block = msg.get("block_id")
             self._cancel_task(self._read_task)
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
+            self._cancel_task(self._choice_task)
+            self._cancel_task(self._block_task)
             self._soft_paused = False
             await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
-            if target_chapter != self.chapter_idx or not self.blocks:
-                await self.start_reading(self.book_id, target_chapter)
+            if target_book != self.book_id or target_chapter != self.chapter_idx or not self.blocks:
+                await self.start_reading(target_book, target_chapter)
                 self._cancel_task(self._read_task)
             if target_block:
                 self.current_idx = self._find_block_index(target_block)
@@ -586,7 +863,7 @@ class BookNarrator(FrameProcessor):
         if isinstance(frame, (ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
-            if self.state == "NARRATING_PROSE" and not self._soft_paused:
+            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") and not self._soft_paused:
                 await self._soft_pause_prose()
                 return
             if self.state == "FOLLOWUP_WINDOW" or self._soft_paused:
@@ -611,6 +888,7 @@ class BookNarrator(FrameProcessor):
         if isinstance(frame, TranscriptionFrame):
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
+            self._cancel_task(self._choice_task)
             text = (frame.text or "").strip()
 
             if not text:
@@ -622,13 +900,56 @@ class BookNarrator(FrameProcessor):
 
             cmd = parse_tier0_command(text)
             if cmd is not None:
+                if cmd == "continue" and self.state == "INVITING_CHOICE" and self._choice_block:
+                    block = self._choice_block
+                    self._choice_block = None
+                    await self.adapter.update_session_cursor(
+                        self.book_id,
+                        self.chapter_idx,
+                        block["block_id"],
+                        "explained",
+                    )
+                    await self._play_earcon("exit_ai")
+                    self.current_idx = self._find_block_index(block["block_id"]) + 1
+                    self._start_prose_loop()
+                    return
                 await self._apply_transport_command(cmd)
                 return
 
-            if self.state == "NARRATING_PROSE" or self._soft_paused:
+            block_cmd = parse_block_command(text)
+            if block_cmd == "walkthrough" and self.active_diagram_block:
+                self._cancel_task(self._block_task)
+                self._block_task = asyncio.create_task(
+                    self._run_walkthrough(self.active_diagram_block)
+                )
+                return
+            if block_cmd == "read_literal" and self.last_code_block:
+                self._cancel_task(self._block_task)
+                self._block_task = asyncio.create_task(
+                    self._speak_once_and_resume(
+                        self.last_code_block,
+                        "code_literal",
+                        format_code_speech(self.last_code_block, literal=True),
+                    )
+                )
+                return
+            if block_cmd == "read_citation" and self.last_citation_block:
+                self._cancel_task(self._block_task)
+                self._block_task = asyncio.create_task(
+                    self._speak_once_and_resume(
+                        self.last_citation_block,
+                        "citation",
+                        self.last_citation_block.get("raw_text") or "",
+                    )
+                )
+                return
+
+            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") or self._soft_paused:
                 was_soft_paused = self._soft_paused
                 self._cancel_task(self._read_task)
+                self._cancel_task(self._block_task)
                 self._read_task = None
+                self._block_task = None
                 if not self.interrupted_block_id:
                     self.interrupted_block_id = self._current_block_id()
                 self._soft_paused = False
@@ -649,6 +970,13 @@ class BookNarrator(FrameProcessor):
             )
 
             # why: replace raw TranscriptionFrame with bounded context + anti-spoiler slice
+            ctx_block = None
+            if 0 <= self.current_idx < len(self.blocks):
+                cur_b = self.blocks[self.current_idx]
+                if cur_b.get("type") in ("diagram", "code"):
+                    ctx_block = cur_b
+            if ctx_block is None:
+                ctx_block = self.active_diagram_block or self.last_code_block
             messages = build_context_messages(
                 self.book_title,
                 self.chapter_title,
@@ -658,6 +986,7 @@ class BookNarrator(FrameProcessor):
                 self.qa_history,
                 self.prefs,
                 text,
+                active_block=ctx_block,
             )
             await self.push_frame(
                 LLMMessagesUpdateFrame(messages=messages, run_llm=True),

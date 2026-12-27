@@ -10,6 +10,8 @@
     <button onclick="sendCmd('repeat')">Repeat</button>
     <button onclick="sendCmd('skip')">Skip</button>
     <button id="modeBtn" onclick="toggleMode()">Mode: Normal</button>
+    <button onclick="sendMsg({type:'diagram_action',action:'walkthrough'})">Walkthrough</button>
+    <button onclick="sendMsg({type:'jump_to_block',book_id:'demo_ml',chapter_idx:3,block_id:'ml_ch3_b004'})">Test ML Ch.3 (Unavailable)</button>
   </p>
   <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <label>Pack <select id="packSel" onchange="onPackChange()">

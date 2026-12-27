@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'data/store.dart';
 import 'icons.dart';
 import 'theme.dart';
+import 'voice/voice.dart';
 
 /// The one button shape used everywhere: a rounded, coloured tap target.
 class Btn extends StatelessWidget {
@@ -176,6 +177,61 @@ class Fill extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// [child] with a strip over its top while the server cannot be heard.
+class LinkBanner extends StatelessWidget {
+  const LinkBanner({super.key, required this.state, required this.onRetry, required this.child});
+
+  /// Null while connected.
+  final LinkState? state;
+  final VoidCallback onRetry;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        if (state != null)
+          Align(
+            alignment: Alignment.topCenter,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 64, 16, 0),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Material(
+                    color: const Color(0xFF16262B),
+                    borderRadius: BorderRadius.circular(32),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 6, 6, 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 12,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              state == LinkState.lost ? "Can't reach the server" : 'Reconnecting…',
+                              style: txt(15, weight: 700, color: Palette.onA),
+                            ),
+                          ),
+                          if (state == LinkState.lost)
+                            Btn.pill('Retry', color: Palette.onA, fg: const Color(0xFF16262B), onTap: onRetry)
+                          else
+                            const SizedBox(height: 44, width: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

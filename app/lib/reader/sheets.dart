@@ -43,17 +43,29 @@ Future<void> showChapters(BuildContext context, ReaderController c, VoidCallback
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        for (final (i, (name, state)) in chapters.indexed)
+        // The open chapter is filled. The server's chapters carry no progress of their own.
+        for (final (number, name, state) in [
+          if (c.text case final text?)
+            for (final (number, title) in text.chapters) (number, '$number. $title', '')
+          else
+            for (final (i, (title, done)) in chapters.indexed) (i + 1, title, done),
+        ])
           Btn(
             height: 60,
             radius: 24,
             align: Alignment.centerLeft,
-            color: i == 1 ? pal.a : pal.soft,
-            fg: i == 1 ? pal.on(pal.a) : pal.ink,
+            color: number == (c.text?.index ?? 2) ? pal.a : pal.soft,
+            fg: number == (c.text?.index ?? 2) ? pal.on(pal.a) : pal.ink,
             onTap: () {
-              if (i != 1) return say(context, 'Only chapter 2 has sample text for now');
+              if (c.text == null && number != 2) {
+                return say(context, 'Only chapter 2 has sample text for now');
+              }
               Navigator.pop(sheet);
-              c.show(ReaderView.read);
+              if (c.text != null && number != c.text!.index) {
+                c.openChapter(number);
+              } else {
+                c.show(ReaderView.read);
+              }
             },
             child: Row(
               spacing: 14,
@@ -98,37 +110,43 @@ class SettingsForm extends StatelessWidget {
     final p = store.prefs;
     final pal = store.pal;
 
-    Widget choice<T>(String title, Map<String, T> options, T current, void Function(Prefs, T) set) => Column(
+    Widget row<T>(Iterable<MapEntry<String, T>> options, T current, void Function(Prefs, T) set) => Row(
+      spacing: 6,
+      children: [
+        for (final entry in options)
+          Expanded(
+            child: Semantics(
+              selected: entry.value == current,
+              child: Btn(
+                radius: 22,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                color: entry.value == current ? pal.a : pal.soft,
+                fg: entry.value == current ? pal.on(pal.a) : pal.ink,
+                onTap: () {
+                  store.updatePrefs((prefs) => set(prefs, entry.value));
+                  onChanged?.call();
+                },
+                child: Text(entry.key, textAlign: TextAlign.center, style: txt(14, weight: 600, height: 1.1)),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    /// [perRow] splits long words onto more rows, so none is broken in half.
+    Widget choice<T>(
+      String title,
+      Map<String, T> options,
+      T current,
+      void Function(Prefs, T) set, {
+      int perRow = 4,
+    }) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 6,
       children: [
         Text(title, style: txt(14, weight: 700)),
-        Row(
-          spacing: 6,
-          children: [
-            for (final entry in options.entries)
-              Expanded(
-                child: Semantics(
-                  selected: entry.value == current,
-                  child: Btn(
-                    radius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    color: entry.value == current ? pal.a : pal.soft,
-                    fg: entry.value == current ? pal.on(pal.a) : pal.ink,
-                    onTap: () {
-                      store.updatePrefs((prefs) => set(prefs, entry.value));
-                      onChanged?.call();
-                    },
-                    child: Text(
-                      entry.key,
-                      textAlign: TextAlign.center,
-                      style: txt(14, weight: 600, height: 1.1),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        for (var i = 0; i < options.length; i += perRow)
+          row(options.entries.skip(i).take(perRow), current, set),
       ],
     );
 
@@ -148,6 +166,27 @@ class SettingsForm extends StatelessWidget {
             p.depth,
             (p, v) => p.depth = v,
           ),
+          // Voices are the server's; without one the app makes no sound.
+          if (store.api != null) ...[
+            choice('Voice', {'Male': 'male', 'Female': 'female'}, p.voicePack, (p, v) {
+              if (p.voicePack == v) return;
+              p.voicePack = v;
+              p.voiceStyle = voiceStyles[v]!.first;
+            }),
+            choice(
+              'Style',
+              {for (final s in voiceStyles[p.voicePack]!) '${s[0].toUpperCase()}${s.substring(1)}': s},
+              p.voiceStyle,
+              (p, v) => p.voiceStyle = v,
+              perRow: 2,
+            ),
+            choice(
+              'Pitch',
+              {'Deep': 'deep', 'Normal': 'normal', 'Bright': 'bright'},
+              p.voicePitch,
+              (p, v) => p.voicePitch = v,
+            ),
+          ],
           // The other sets come in one version each.
           if (p.colours == Colours.wood)
             choice('Appearance', {'Light': false, 'Dark': true}, p.dark, (p, v) => p.dark = v),

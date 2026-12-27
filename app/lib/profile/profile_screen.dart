@@ -8,6 +8,22 @@ import '../reader/sheets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
+/// The round button at the top right that opens [ProfileScreen].
+class ProfileButton extends StatelessWidget {
+  const ProfileButton({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) => Btn.icon(
+    Ph.user,
+    label: 'Profile',
+    color: store.pal.soft,
+    fg: store.pal.ink,
+    onTap: () =>
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
+  );
+}
+
 /// What is on this phone, the name shown on Home, and a way into reading settings.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.store});
@@ -20,7 +36,32 @@ class ProfileScreen extends StatelessWidget {
       barrierColor: pal.deep.withValues(alpha: .7),
       builder: (_) => _NameDialog(pal: pal, initial: store.prefs.name),
     );
-    if (name != null) store.updatePrefs((p) => p.name = name);
+    if (name != null) store.updatePrefs((p) => p.name = name.isEmpty ? 'User' : name);
+  }
+
+  Future<void> _editServer(BuildContext context) async {
+    final pal = store.pal;
+    final address = await showDialog<String>(
+      context: context,
+      barrierColor: pal.deep.withValues(alpha: .7),
+      builder: (_) => _NameDialog(
+        pal: pal,
+        initial: store.prefs.server,
+        title: 'Server address',
+        hint: '192.168.1.5:8000',
+        maxLength: 200,
+        keyboard: TextInputType.url,
+      ),
+    );
+    if (address == null) return;
+    store.setServer(address);
+    if (store.api == null) return;
+    try {
+      await store.sync();
+      if (context.mounted) say(context, 'Connected');
+    } on Object {
+      if (context.mounted) say(context, 'Cannot reach that address');
+    }
   }
 
   @override
@@ -91,6 +132,19 @@ class ProfileScreen extends StatelessWidget {
                       onTap: () => _editName(context),
                     ),
                     const SizedBox(height: 12),
+                    // Only for development: a shared build already knows its server.
+                    if (builtServer.isEmpty) ...[
+                      _ProfileRow(
+                        pal: pal,
+                        icon: Ph.link,
+                        label: 'Server',
+                        value: store.prefs.server.isEmpty
+                            ? 'Not set'
+                            : store.prefs.server.replaceFirst(RegExp('^https?://'), ''),
+                        onTap: () => _editServer(context),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     _ProfileRow(
                       pal: pal,
                       icon: Ph.sliders,
@@ -237,9 +291,18 @@ class SettingsScreen extends StatelessWidget {
 }
 
 class _NameDialog extends StatefulWidget {
-  const _NameDialog({required this.pal, required this.initial});
+  const _NameDialog({
+    required this.pal,
+    required this.initial,
+    this.title = 'Your name',
+    this.hint = 'Name',
+    this.maxLength = 24,
+    this.keyboard,
+  });
   final Palette pal;
-  final String initial;
+  final String initial, title, hint;
+  final int maxLength;
+  final TextInputType? keyboard;
 
   @override
   State<_NameDialog> createState() => _NameDialogState();
@@ -249,8 +312,7 @@ class _NameDialogState extends State<_NameDialog> {
   late final _text = TextEditingController(text: widget.initial);
 
   void _submit() {
-    final name = _text.text.trim();
-    Navigator.pop(context, name.isEmpty ? 'User' : name);
+    Navigator.pop(context, _text.text.trim());
   }
 
   @override
@@ -268,16 +330,17 @@ class _NameDialogState extends State<_NameDialog> {
     );
     return AppDialog(
       pal: pal,
-      title: 'Your name',
+      title: widget.title,
       body: TextField(
         controller: _text,
         autofocus: true,
-        maxLength: 24,
-        textCapitalization: TextCapitalization.words,
+        maxLength: widget.maxLength,
+        keyboardType: widget.keyboard,
+        textCapitalization: widget.keyboard == null ? TextCapitalization.words : TextCapitalization.none,
         textInputAction: TextInputAction.done,
         style: txt(16, color: pal.ink),
         decoration: InputDecoration(
-          hintText: 'Name',
+          hintText: widget.hint,
           counterText: '',
           filled: true,
           fillColor: pal.soft,

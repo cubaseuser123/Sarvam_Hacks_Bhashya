@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/store.dart';
+import '../profile/profile_screen.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'card_deck.dart';
@@ -51,14 +52,27 @@ class MemoryScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
+                      padding: const EdgeInsets.fromLTRB(24, 12, 16, 14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 12,
                         children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text('Memory', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
+                          // The profile button sits where it does on Home.
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    'Memory',
+                                    style: txt(62, weight: 800, height: .92, spacing: -1.86),
+                                  ),
+                                ),
+                              ),
+                              ProfileButton(store: store),
+                            ],
                           ),
                           Wrap(
                             spacing: 10,

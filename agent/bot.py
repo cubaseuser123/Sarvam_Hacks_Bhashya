@@ -100,7 +100,7 @@ async def run_bot(webrtc_connection):
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport_obj, client):
         if narrator.adapter is not None:
-            await narrator.start_reading("demo_doet", 2)
+            await narrator.start_default()
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport_obj, client):

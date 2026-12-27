@@ -4,6 +4,7 @@ import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
 import '../theme.dart';
+import '../voice/voice_ring.dart';
 import '../widgets.dart';
 import 'motion.dart';
 import 'reader_controller.dart';
@@ -98,14 +99,16 @@ class ReadView extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Text(c.previous, style: txt(20, color: Palette.onA.withValues(alpha: .8))),
-                  Btn(
-                    color: const Color(0x33FFFFFF),
-                    radius: 14,
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    onTap: () => showCitation(context, c),
-                    child: Text('[12]', style: txt(14), semanticsLabel: 'Citation 12'),
-                  ),
+                  // The server's books carry no citation marks yet.
+                  if (c.live == null)
+                    Btn(
+                      color: const Color(0x33FFFFFF),
+                      radius: 14,
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      onTap: () => showCitation(context, c),
+                      child: Text('[12]', style: txt(14), semanticsLabel: 'Citation 12'),
+                    ),
                 ],
               ),
               // Keeps the sentence on screen on small phones and with large text.
@@ -136,7 +139,7 @@ class ReadView extends StatelessWidget {
             children: [
               Eq(color: Palette.onA, playing: c.playing),
               Expanded(child: Text('The author, word for word', style: txt(15, weight: 700, height: 1.2))),
-              Btn.pill('Figure next', onTap: c.openFigure),
+              if (c.live == null) Btn.pill('Figure next', onTap: c.openFigure),
             ],
           ),
         ),
@@ -307,27 +310,7 @@ class CodeView extends StatelessWidget {
                     : 'This loop reads normal text straight out, and pauses to explain everything else.',
                 style: txt(26, weight: 800, height: 1.15),
               ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: c.store.pal.deep,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: c.store.pal.edge),
-                ),
-                child: const SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Text(
-                    code,
-                    style: TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      fontSize: 13,
-                      height: 1.7,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
+              _CodeBox(c.store.pal, code),
               Wrap(
                 spacing: 10,
                 runSpacing: 8,
@@ -346,6 +329,76 @@ class CodeView extends StatelessWidget {
   }
 }
 
+/// A figure or code sample from the server, in the AI's words.
+class ExplainView extends StatelessWidget {
+  const ExplainView({super.key, required this.c});
+  final ReaderController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = c.store.pal.ink;
+    final block = c.block;
+    final figure = block?.type == 'diagram';
+    final part = c.highlight;
+    final words = part == null
+        ? block?.explanation ?? block?.text ?? ''
+        : block?.steps[part.regionId] ?? part.label;
+    final code = block?.code;
+    return Column(
+      children: [
+        Expanded(
+          child: Fill(
+            children: [
+              _AiLabel(c.store.pal),
+              if (part != null) Text(part.label, style: txt(16, weight: 700)),
+              Text(words, style: txt(26, weight: 800, height: 1.15)),
+              if (code != null) _CodeBox(c.store.pal, code),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  if (figure && part == null && !c.busy)
+                    Btn.pill('Walk me through', onTap: () => c.live?.walkThrough()),
+                  Btn.pill('Keep reading', onTap: c.keepReading),
+                ],
+              ),
+            ],
+          ),
+        ),
+        _speaking(c, ink, [
+          Text(figure ? 'Explaining a figure' : 'Explaining code', style: txt(15, weight: 700)),
+        ]),
+        Dock(c: c),
+      ],
+    );
+  }
+}
+
+/// Code as written, scrolling sideways when it is wide.
+class _CodeBox extends StatelessWidget {
+  const _CodeBox(this.pal, this.text);
+  final Palette pal;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: pal.deep,
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(color: pal.edge),
+    ),
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Text(
+        text,
+        style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.7, color: Colors.white),
+      ),
+    ),
+  );
+}
+
 class ListenView extends StatelessWidget {
   const ListenView({super.key, required this.c});
   final ReaderController c;
@@ -353,29 +406,32 @@ class ListenView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = c.store.pal.ink;
+    final live = c.live != null;
+    final mic = Btn.icon(
+      Ph.mic,
+      label: 'Finish speaking',
+      color: ink,
+      fg: c.store.pal.paper,
+      size: live ? 110 : 150,
+      iconSize: live ? 52 : 70,
+      onTap: c.finishListening,
+    );
     return Column(
       children: [
         Expanded(
           child: Fill(
             main: MainAxisAlignment.center,
             cross: CrossAxisAlignment.center,
-            spacing: 56,
+            spacing: live ? 32 : 56,
             children: [
               Text("I'm listening", textAlign: TextAlign.center, style: txt(54, weight: 800, height: .95)),
-              Pulse(
-                color: ink,
-                child: Btn.icon(
-                  Ph.mic,
-                  label: 'Finish speaking',
-                  color: ink,
-                  fg: c.store.pal.paper,
-                  size: 150,
-                  iconSize: 70,
-                  onTap: c.finishListening,
-                ),
-              ),
+              live
+                  ? VoiceRing(levels: c.levels, size: 110, you: ink, model: ink, child: mic)
+                  : Pulse(color: ink, child: mic),
               Text(
-                'Ask your question.\nThe book is paused on your sentence.',
+                c.live == null
+                    ? 'Ask your question.\nThe book is paused on your sentence.'
+                    : 'Ask your question.\nThe answer is spoken back to you.',
                 textAlign: TextAlign.center,
                 style: txt(20),
               ),
@@ -440,7 +496,9 @@ class AnswerView extends StatelessWidget {
                 ),
               ),
               Text('Say more, or stay quiet and the book continues.', style: txt(16)),
-              if (!answer.fromWeb) Btn.pill("“What's the latest figure?”", onTap: c.searchWeb),
+              // With the server, a web check is asked for aloud.
+              if (!answer.fromWeb && c.live == null)
+                Btn.pill("“What's the latest figure?”", onTap: c.searchWeb),
             ],
           ),
         ),

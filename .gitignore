@@ -1,7 +1,7 @@
 __pycache__/
 *.pyc
 .venv/
-data/
+/data/
 .DS_Store
 .env
 backend/assets/uploads/

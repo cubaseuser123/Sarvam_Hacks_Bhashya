@@ -7,4 +7,4 @@ How the app's look got from nothing to what is in `lib/`. Open a file in a brows
 2. [Sleek design](2-sleek.html): that direction built out to every screen, in cool and warm colours.
 3. [Sleek vs Indian](3-sleek-vs-indian.html): the same screens with an Indian colour tint, to compare.
 4. [Indian design](4-indian.html): the Peacock and Saffron colour sets, both still in Reading settings. This was followed by a navy and gold set.
-5. [Current app](5-current.html): screens taken from the app itself, in the Wood theme, light and dark, with the bookshelf library. Works offline.
+5. [Current app](5-3itemNav.html): screens taken from the app itself, in the Wood theme, light and dark, with the bookshelf library. Works offline.

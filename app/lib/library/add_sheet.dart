@@ -7,6 +7,20 @@ import '../icons.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
+/// Sends something to the server and shows it in the library once it is listed.
+Future<void> _toServer(BuildContext context, AppStore store, Future<void> Function() send) async {
+  say(context, 'Sending to the server');
+  try {
+    await send();
+    // Preparing takes a moment.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await store.sync();
+  } on Object catch (error) {
+    debugPrint('Adding to the server failed: $error');
+    if (context.mounted) say(context, 'The server did not take it');
+  }
+}
+
 /// Returns the link as a book title, or null if it is not a web link.
 String? linkTitle(String input) {
   final uri = Uri.tryParse(input.trim());
@@ -54,8 +68,13 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
             final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf', 'epub']);
             if (file == null) return;
             final kind = file.name.toLowerCase().endsWith('.epub') ? 'EPUB' : 'PDF';
-            // ponytail: only the name is kept; copy the file in when upload to the backend exists.
-            store.addBook(file.name, '$kind, waiting to be processed');
+            final server = store.api;
+            if (server == null) {
+              // Only the name is kept without a server to read the file.
+              store.addBook(file.name, '$kind, waiting to be processed');
+            } else if (context.mounted) {
+              await _toServer(context, store, () => server.upload(file.path!, file.name));
+            }
             await FilePicker.clearTemporaryFiles();
           } catch (error) {
             debugPrint('File picker failed: $error');
@@ -64,17 +83,24 @@ Future<void> showAddSheet(BuildContext context, AppStore store, ValueChanged<Boo
         }),
         line(Ph.link, 'Paste a web link', () async {
           Navigator.pop(sheet);
-          final title = await showDialog<String>(
+          final link = await showDialog<String>(
             context: context,
             barrierColor: pal.deep.withValues(alpha: .7),
             builder: (_) => _LinkDialog(pal),
           );
-          if (title != null) store.addBook(title, 'Web link, waiting to be processed');
+          if (link == null) return;
+          final server = store.api;
+          if (server == null) {
+            store.addBook(linkTitle(link)!, 'Web link, waiting to be processed');
+          } else if (context.mounted) {
+            await _toServer(context, store, () => server.addLink(link));
+          }
         }),
-        line(Ph.books, 'Try a sample book', () {
-          Navigator.pop(sheet);
-          openBook(store.addSamples());
-        }),
+        if (store.api == null)
+          line(Ph.books, 'Try a sample book', () {
+            Navigator.pop(sheet);
+            openBook(store.addSamples());
+          }),
         Text('Sharing a PDF or link from other apps comes later.', style: txt(13)),
       ],
     );
@@ -94,11 +120,10 @@ class _LinkDialogState extends State<_LinkDialog> {
   String? _error;
 
   void _submit() {
-    final title = linkTitle(_text.text);
-    if (title == null) {
+    if (linkTitle(_text.text) == null) {
       setState(() => _error = 'Enter a link starting with http:// or https://');
     } else {
-      Navigator.pop(context, title);
+      Navigator.pop(context, _text.text.trim());
     }
   }
 

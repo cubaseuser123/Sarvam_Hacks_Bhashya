@@ -38,6 +38,14 @@ VOICE_A_SPEAKER = VOICE_PACKS[DEFAULT_VOICE_PACK]["styles"][
 logger = logging.getLogger(__name__)
 
 
+class VoiceUnavailable(Exception):
+    """No audio came back. `code` is the error_notice code sent to the client."""
+
+    def __init__(self, code="transport_error"):
+        super().__init__("The voice service did not answer. Press play to try again.")
+        self.code = code
+
+
 def resolve_pace(value):
     if isinstance(value, str):
         key = value.strip().lower()
@@ -96,10 +104,11 @@ async def synthesize_pcm(
         )
     except Exception as exc:
         logger.warning("TTS synthesis failed: %s", exc)
-        return b""
+        code = "quota_exhausted" if getattr(exc, "status_code", None) == 429 else "transport_error"
+        raise VoiceUnavailable(code) from exc
 
     if not res or not getattr(res, "audios", None):
-        return b""
+        raise VoiceUnavailable()
     return base64.b64decode(res.audios[0])
 
 

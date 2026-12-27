@@ -112,7 +112,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   child: Row(
                     children: [
                       Expanded(child: Text('Bhashya', style: txt(32, weight: 800))),
-                      Btn.icon(Ph.user, label: 'Profile', color: pal.soft, fg: pal.ink, onTap: _openProfile),
+                      ProfileButton(store: store),
                     ],
                   ),
                 ),

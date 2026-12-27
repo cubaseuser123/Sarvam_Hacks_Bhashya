@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme.dart';
+import 'api.dart';
 import 'models.dart';
 import 'seed.dart';
 
@@ -38,6 +39,12 @@ class AppStore extends ChangeNotifier {
         ..memory = memory
         ..prefs = prefs
         .._lastBookId = j['last_book_id'] as String?;
+      // Swap earlier builds' sample cards for the current ones; the listener's own stay.
+      if (memory.any((m) => retiredSamples.contains(m.text))) {
+        memory.removeWhere((m) => retiredSamples.contains(m.text));
+        memory.addAll(sampleMemory());
+        store._changed();
+      }
     } catch (error) {
       // Start fresh rather than fail to open, and keep the unreadable data.
       debugPrint('Saved data could not be read: $error');
@@ -56,8 +63,31 @@ class AppStore extends ChangeNotifier {
   /// The book to resume: the last one opened, else the first that can be read.
   Book? get current =>
       books.where((b) => b.id == _lastBookId).firstOrNull ??
-      books.where((b) => b.sample).firstOrNull ??
+      books.where((b) => b.readable).firstOrNull ??
       books.firstOrNull;
+
+  /// The server, or null when the app is on its own.
+  Api? get api => prefs.server.isEmpty ? null : Api(prefs.server);
+
+  /// Replaces the library with the server's. Throws if the server cannot be reached.
+  Future<void> sync() async {
+    final server = api;
+    if (server == null) return;
+    final theirs = await server.books();
+    // The address may have changed while waiting.
+    if (server.base != prefs.server) return;
+    books = theirs;
+    _changed();
+  }
+
+  /// Where to find the server; empty goes back to the sample books.
+  void setServer(String typed) {
+    final address = serverAddress(typed);
+    if (address == prefs.server) return;
+    prefs.server = address;
+    books = address.isEmpty ? sampleBooks() : [];
+    _changed();
+  }
 
   List<MemoryItem> itemsOf(MemoryKind kind) => [
     for (final m in memory)
@@ -106,7 +136,8 @@ class AppStore extends ChangeNotifier {
   }
 
   void moveCursor(Book book, int cursor) {
-    if (cursor > book.cursor) book.progress = (book.progress + .01).clamp(0, 1).toDouble();
+    // The server keeps a server book's progress.
+    if (cursor > book.cursor && !book.remote) book.progress = (book.progress + .01).clamp(0, 1).toDouble();
     book.cursor = cursor;
     _changed();
   }

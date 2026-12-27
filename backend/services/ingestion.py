@@ -3,6 +3,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import logging
+import os
 import sqlite3
 from pathlib import Path
 from urllib.parse import urlparse
@@ -293,8 +294,34 @@ class StubIngestionService(IngestionService):
 _service: IngestionService | None = None
 
 
+def reset_ingestion_service() -> None:
+    global _service
+    _service = None
+
+
 def get_ingestion_service() -> IngestionService:
     global _service
     if _service is None:
-        _service = StubIngestionService(prep_delay=get_settings().stub_prep_delay)
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv()
+        except ImportError:
+            pass
+        delay = get_settings().stub_prep_delay
+        mode = os.getenv("BHASHYA_INGESTION", "auto").strip().lower()
+        use_sarvam = mode == "sarvam" or (
+            mode == "auto"
+            and bool(os.getenv("SARVAM_API_KEY"))
+            and os.getenv("BHASHYA_STUB_PREP_DELAY") != "0"
+        )
+        if mode != "stub" and use_sarvam:
+            try:
+                from backend.services.sarvam_ingestion import SarvamIngestionService
+
+                _service = SarvamIngestionService(prep_delay=delay)
+            except ImportError:
+                logger.warning("sarvam_ingestion unavailable; falling back to StubIngestionService")
+        if _service is None:
+            _service = StubIngestionService(prep_delay=delay)
     return _service

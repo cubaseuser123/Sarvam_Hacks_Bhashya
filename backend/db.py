@@ -122,7 +122,7 @@ CREATE INDEX idx_events_created ON action_events (created_at);
 CREATE TABLE preferences (
     scope TEXT NOT NULL CHECK (scope IN ('book', 'always')),
     book_id TEXT REFERENCES books(book_id) ON DELETE CASCADE,
-    key TEXT NOT NULL CHECK (key IN ('pace', 'mode', 'diagram_depth', 'explanation_language')),
+    key TEXT NOT NULL CHECK (key IN ('pace', 'mode', 'diagram_depth', 'explanation_language', 'voice_pack', 'voice_style', 'voice_pitch')),
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (scope, book_id, key),
@@ -131,8 +131,26 @@ CREATE TABLE preferences (
 CREATE UNIQUE INDEX idx_preferences_always ON preferences (key) WHERE scope = 'always';
 """
 
+_MIGRATION_2 = """
+ALTER TABLE preferences RENAME TO preferences_old;
+CREATE TABLE preferences (
+    scope TEXT NOT NULL CHECK (scope IN ('book', 'always')),
+    book_id TEXT REFERENCES books(book_id) ON DELETE CASCADE,
+    key TEXT NOT NULL CHECK (key IN ('pace', 'mode', 'diagram_depth', 'explanation_language', 'voice_pack', 'voice_style', 'voice_pitch')),
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (scope, book_id, key),
+    CHECK ((scope = 'always' AND book_id IS NULL) OR (scope = 'book' AND book_id IS NOT NULL))
+);
+INSERT INTO preferences (scope, book_id, key, value, updated_at)
+SELECT scope, book_id, key, value, updated_at FROM preferences_old;
+DROP TABLE preferences_old;
+CREATE UNIQUE INDEX idx_preferences_always ON preferences (key) WHERE scope = 'always';
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _MIGRATION_1),
+    (2, _MIGRATION_2),
 ]
 
 

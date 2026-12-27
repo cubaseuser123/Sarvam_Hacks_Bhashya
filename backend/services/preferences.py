@@ -116,7 +116,7 @@ def set_preference(
         "scope": pref_scope.value,
         "before": scoped_before,
         "after": value,
-        "effective": effective_after[pref_key.value],
+        "effective": effective_after.get(pref_key.value),
     }
 
 
@@ -150,5 +150,5 @@ def delete_preference(
         "scope": pref_scope.value,
         "removed": removed,
         "after": None,
-        "effective": effective_after[pref_key.value],
+        "effective": effective_after.get(pref_key.value),
     }

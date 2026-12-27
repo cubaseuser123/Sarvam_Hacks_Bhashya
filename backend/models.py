@@ -104,6 +104,9 @@ class PreferenceKey(str, Enum):
     MODE = "mode"
     DIAGRAM_DEPTH = "diagram_depth"
     EXPLANATION_LANGUAGE = "explanation_language"
+    VOICE_PACK = "voice_pack"
+    VOICE_STYLE = "voice_style"
+    VOICE_PITCH = "voice_pitch"
 
 
 class RecallScope(str, Enum):
@@ -135,16 +138,25 @@ class DiagramType(str, Enum):
 LANGUAGE_TAG_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 
 PREFERENCE_CHOICES: dict[PreferenceKey, frozenset[str] | None] = {
-    PreferenceKey.PACE: frozenset({"normal", "slow", "fast"}),
+    PreferenceKey.PACE: frozenset(
+        {"normal", "slow", "fast", "0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"}
+    ),
     PreferenceKey.MODE: frozenset({"normal", "busy"}),
     PreferenceKey.DIAGRAM_DEPTH: frozenset({"zoom0", "zoom1"}),
     PreferenceKey.EXPLANATION_LANGUAGE: None,
+    PreferenceKey.VOICE_PACK: frozenset({"male", "female"}),
+    PreferenceKey.VOICE_STYLE: frozenset(
+        {"dramatic", "audiobook", "narration", "gentle", "stories", "edtech", "companion", "clear"}
+    ),
+    PreferenceKey.VOICE_PITCH: frozenset({"deep", "normal", "bright"}),
 }
 
 DEFAULT_PREFERENCES: dict[str, str] = {
     PreferenceKey.PACE.value: "normal",
     PreferenceKey.MODE.value: "normal",
     PreferenceKey.DIAGRAM_DEPTH.value: "zoom0",
+    PreferenceKey.VOICE_PACK.value: "male",
+    PreferenceKey.VOICE_PITCH.value: "normal",
 }
 
 
@@ -490,7 +502,7 @@ class PreferenceDeleteResponse(BaseModel):
     scope: PreferenceScope
     removed: bool
     after: None
-    effective: str
+    effective: str | None
 
 
 class TimelineEvent(BaseModel):

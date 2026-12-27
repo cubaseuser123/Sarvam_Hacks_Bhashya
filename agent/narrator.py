@@ -11,6 +11,7 @@ from pipecat.frames.frames import (
     LLMMessagesUpdateFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
     ProposedUserStartedSpeakingFrame,
     ProposedUserStoppedSpeakingFrame,
     STTUpdateSettingsFrame,
@@ -248,6 +249,7 @@ class BookNarrator(FrameProcessor):
         self._web_cancelled = False
         self._load_lock = asyncio.Lock()
         self._client_chose = False
+        self.quiz = None
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
         self._http_client = httpx.AsyncClient(timeout=5.0)
 
@@ -1091,6 +1093,68 @@ class BookNarrator(FrameProcessor):
             "done": True,
         }
 
+    async def _ask_quiz(self, msg):
+        """A one-line quiz on text the app sends, so it needs no book or saved anchor."""
+        line = str(msg.get("text") or "").strip()[:500]
+        if not line:
+            return
+        self._client_chose = True
+        async with self._load_lock:
+            for task in (
+                self._read_task,
+                self._followup_task,
+                self._empty_resume_task,
+                self._choice_task,
+                self._block_task,
+            ):
+                self._cancel_task(task)
+            self._read_task = None
+            self._soft_paused = False
+            self.quiz = {"id": str(msg.get("id") or ""), "text": line}
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await self._set_state("RECALL_CHECKIN")
+            await self._quiz_turn(
+                "Ask the listener, in one short sentence, to explain this saved line in their own words. "
+                "Do not explain it yourself."
+            )
+
+    async def _answer_quiz(self, answer):
+        await self._quiz_turn(
+            "[Listener Answer]\n" + answer + "\n"
+            "Tell the listener, speaking to them as 'you', in one or two short sentences what they got "
+            "right and anything important they missed. Their own words are fine. "
+            "Do not ask another question."
+        )
+        item = self.quiz
+        mastery = await grade_recall_answer(
+            self.api_key,
+            'Explain in your own words: "' + item["text"] + '"',
+            answer,
+            http_client=self._http_client,
+        )
+        self.prism_calls += 1
+        # why: urgent, so it is not held behind the spoken feedback and lost if that is interrupted
+        await self.push_frame(
+            OutputTransportMessageUrgentFrame(
+                message={"type": "quiz_result", "id": item["id"], "mastery": mastery}
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+
+    async def _quiz_turn(self, instruction):
+        await self.push_frame(
+            TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language="en-IN")),
+            FrameDirection.DOWNSTREAM,
+        )
+        content = (
+            "[Quiz]\nSaved line: " + self.quiz["text"] + "\n" + instruction + " "
+            "Speak in English. Do not call any tools."
+        )
+        await self.push_frame(
+            LLMMessagesUpdateFrame(messages=[{"role": "user", "content": content}], run_llm=True),
+            FrameDirection.DOWNSTREAM,
+        )
+
     async def _exit_recall_to_reading(self):
         self.recall_anchors = []
         self.recall_index = 0
@@ -1211,11 +1275,16 @@ class BookNarrator(FrameProcessor):
                 )
             return
 
+        if msg_type == "quiz":
+            await self._ask_quiz(msg)
+            return
+
         if msg_type == "jump_to_block":
             target_book = msg.get("book_id") or self.book_id
             target_chapter = msg.get("chapter_idx", self.chapter_idx)
             target_block = msg.get("block_id")
             self._client_chose = True
+            self.quiz = None
             async with self._load_lock:
                 self._cancel_task(self._read_task)
                 self._cancel_task(self._followup_task)
@@ -1363,6 +1432,13 @@ class BookNarrator(FrameProcessor):
             self._cancel_task(self._empty_resume_task)
             self._cancel_task(self._choice_task)
             text = (frame.text or "").strip()
+
+            if self.quiz:
+                # One answer per question; anything said after it is not graded again.
+                if text and not self.quiz.get("answered"):
+                    self.quiz["answered"] = True
+                    await self._answer_quiz(text)
+                return
 
             if not text:
                 if self._soft_paused:

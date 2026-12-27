@@ -5,12 +5,14 @@ import 'dart:convert';
 import 'package:bhashya/data/api.dart';
 import 'package:bhashya/data/models.dart';
 import 'package:bhashya/data/store.dart';
+import 'package:bhashya/memory/recall_screen.dart';
 import 'package:bhashya/reader/reader_controller.dart';
 import 'package:bhashya/voice/live_voice.dart';
 import 'package:bhashya/voice/voice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
@@ -35,6 +37,8 @@ class FakeLive implements LiveSession {
   void applySettings(Prefs prefs) => sent.add('settings');
   @override
   void walkThrough() => sent.add('walk');
+  @override
+  void askQuiz(String id, String line) => sent.add('quiz $id $line');
   @override
   void read(String sentence, double rate) => sent.add('read');
   @override
@@ -138,6 +142,47 @@ void main() {
     voice.say({'type': 'active_block', 'block_id': 'b1', 'chapter_idx': 2, 'status': 'read'});
     expect(book.cursor, 0);
     c.dispose();
+  });
+
+  testWidgets('the quiz asks each saved line and keeps the grade', (tester) async {
+    final store = await AppStore.load();
+    final voice = FakeLive();
+    final lines = store.itemsOf(MemoryKind.saved).map((m) => m.text).toList();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RecallScreen(store: store, session: voice),
+      ),
+    );
+    expect(voice.sent, ['settings', 'quiz 0 ${lines[0]}']);
+
+    voice.say({'type': 'quiz_result', 'id': '0', 'mastery': 'solid'});
+    await tester.pump();
+    expect(find.text('Got it'), findsOneWidget);
+    expect(store.itemsOf(MemoryKind.saved).first.mastery, Mastery.solid);
+
+    await tester.tap(find.text('Next question'));
+    await tester.pump();
+    expect(voice.sent.last, 'quiz 1 ${lines[1]}');
+    // A late grade for the first question changes nothing.
+    voice.say({'type': 'quiz_result', 'id': '0', 'mastery': 'revisit'});
+    await tester.pump();
+    expect(find.text('Question 2 of 4'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('the sample cards of an earlier build are swapped out, but your own stay', () async {
+    final first = await AppStore.load();
+    first.memory
+      ..clear()
+      ..add(MemoryItem(kind: MemoryKind.saved, text: 'Figure 2.1, the ingestion pipeline', note: '', tag: ''))
+      ..add(MemoryItem(kind: MemoryKind.saved, text: 'my own line', note: '', tag: ''));
+    first.updatePrefs((p) {});
+    await Future<void>.delayed(Duration.zero);
+
+    final texts = (await AppStore.load()).memory.map((m) => m.text);
+    expect(texts, contains('my own line'));
+    expect(texts, contains('Water boils at 100 degrees Celsius at sea level.'));
+    expect(texts, isNot(contains('Figure 2.1, the ingestion pipeline')));
   });
 
   test('the library comes from the server, and clearing the address brings the samples back', () async {

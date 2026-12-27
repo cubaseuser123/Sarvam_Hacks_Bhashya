@@ -34,7 +34,18 @@ const chapters = [
   ('4. Making it stick', 'Not started'),
 ];
 
-const pipelineAnchor = 'Figure 2.1, the ingestion pipeline';
+/// The sample cards of earlier builds, cleared from phones that saved them.
+const retiredSamples = {
+  'Stage one takes whatever arrives: a file, a link, or a share.',
+  'Figure 2.1, the ingestion pipeline',
+  'Only the third stage may reword the author.',
+  'Listening back helps you remember longer.',
+  'Why may only the third stage rewrite?',
+  'What is the fastest TTS latency now?',
+  'Figure 2.4 axis labels',
+  'The Art of Thinking, pages 97 to 120',
+  'Chapter 3 bibliography',
+};
 
 List<Book> sampleBooks() => [
   Book(
@@ -50,29 +61,18 @@ List<Book> sampleBooks() => [
 ];
 
 List<MemoryItem> sampleMemory() {
-  MemoryItem saved(String text, String note, Mastery m) =>
-      MemoryItem(kind: MemoryKind.saved, text: text, note: note, tag: '', mastery: m);
+  MemoryItem saved(String text, String note) =>
+      MemoryItem(kind: MemoryKind.saved, text: text, note: note, tag: '');
   MemoryItem question(String text, String note, String tag) =>
       MemoryItem(kind: MemoryKind.question, text: text, note: note, tag: tag);
   MemoryItem missed(String text, String note, String tag) =>
       MemoryItem(kind: MemoryKind.missed, text: text, note: note, tag: tag);
   return [
-    saved(
-      'Stage one takes whatever arrives: a file, a link, or a share.',
-      'useful for system design',
-      Mastery.untested,
-    ),
-    saved(pipelineAnchor, 'they ask this in interviews', Mastery.shaky),
-    saved('Only the third stage may reword the author.', 'this is the whole idea', Mastery.solid),
-    saved('Listening back helps you remember longer.', 'want to hear this again', Mastery.revisit),
-    question(
-      'Why may only the third stage rewrite?',
-      "Because the author's words are the product.",
-      'From book',
-    ),
-    question('What is the fastest TTS latency now?', 'Checked outside the book.', 'Web'),
-    missed('Figure 2.4 axis labels', 'Too blurry to read, so nothing was guessed.', 'Unreadable'),
-    missed('The Art of Thinking, pages 97 to 120', 'A paywall stopped the import.', 'Partial'),
-    missed('Chapter 3 bibliography', 'You said “skip this part”.', 'Skipped'),
+    saved('Water boils at 100 degrees Celsius at sea level.', 'simple science'),
+    saved('Plants make their food from sunlight, water and air.', 'how plants eat'),
+    saved('The Earth takes one year to go around the Sun.', 'why we count years'),
+    saved('Sleep helps the brain keep what it learned that day.', 'sleep before exams'),
+    question('Why is the sky blue?', 'The air scatters blue light more than other colours.', 'From book'),
+    missed('A chart on page 3', 'Too blurry to read, so nothing was guessed.', 'Unreadable'),
   ];
 }

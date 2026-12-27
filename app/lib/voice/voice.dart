@@ -35,6 +35,9 @@ abstract interface class LiveSession implements VoiceSession {
 
   /// Called after a setting changes mid-book.
   void applySettings(Prefs prefs);
+
+  /// Ask about one saved line aloud and listen for the answer, which comes back graded.
+  void askQuiz(String id, String line);
 }
 
 sealed class VoiceEvent {
@@ -61,6 +64,13 @@ class Moved extends VoiceEvent {
 class Highlighted extends VoiceEvent {
   const Highlighted(this.regionId, this.label);
   final String regionId, label;
+}
+
+/// How well a quiz answer showed the line was understood.
+class QuizGraded extends VoiceEvent {
+  const QuizGraded(this.id, this.mastery);
+  final String id;
+  final Mastery mastery;
 }
 
 /// Something worth telling the listener, such as a failure.

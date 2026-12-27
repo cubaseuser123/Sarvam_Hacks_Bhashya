@@ -382,7 +382,7 @@ void main() {
       await tap(tester, find.text('Quiz me'));
       expect(find.text('Question 1 of 4'), findsOneWidget);
       await tap(tester, button('Done answering'));
-      expect(find.text('Almost there'), findsOneWidget);
+      expect(find.text('Noted'), findsOneWidget);
       await tap(tester, find.text('Next question'));
       await tap(tester, button('Done answering'));
       await tap(tester, find.text('Finish'));

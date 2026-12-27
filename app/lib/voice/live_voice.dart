@@ -32,6 +32,9 @@ VoiceEvent? parseServerMessage(String text) {
           web ? 'From the web, not the author' : 'From the book',
           fromWeb: web,
         );
+      case 'quiz_result':
+        final mastery = Mastery.values.asNameMap()[j['mastery']];
+        return mastery == null ? null : QuizGraded(j['id'] as String, mastery);
       case 'error_notice':
         return Notice(j['message'] as String);
       case 'action_event':
@@ -51,7 +54,9 @@ class LiveVoice implements LiveSession {
   }
 
   final Api _api;
-  final String _bookId;
+
+  /// Null for a quiz, which needs no book.
+  final String? _bookId;
   final _events = StreamController<VoiceEvent>.broadcast();
 
   RTCPeerConnection? _peer;
@@ -72,7 +77,7 @@ class LiveVoice implements LiveSession {
 
   Future<void> _connect(Prefs prefs) async {
     try {
-      await _api.savePrefs(_bookId, prefs);
+      if (_bookId case final book?) await _api.savePrefs(book, prefs);
       if (_closed) return;
       // STUN finds the phone's public address, needed once the server is not on the same network.
       final peer = _peer = await createPeerConnection({
@@ -151,9 +156,14 @@ class LiveVoice implements LiveSession {
 
   @override
   void jumpTo(String blockId, int chapter) {
+    final book = _bookId;
+    if (book == null) return;
     _phase = Phase.reading;
-    _send({'type': 'jump_to_block', 'book_id': _bookId, 'chapter_idx': chapter, 'block_id': blockId});
+    _send({'type': 'jump_to_block', 'book_id': book, 'chapter_idx': chapter, 'block_id': blockId});
   }
+
+  @override
+  void askQuiz(String id, String line) => _send({'type': 'quiz', 'id': id, 'text': line});
 
   @override
   void read(String sentence, double rate) {}

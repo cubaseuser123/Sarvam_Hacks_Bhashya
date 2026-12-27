@@ -249,6 +249,9 @@ class ReaderController extends ChangeNotifier {
         _onMoved(blockId, chapter, unreadable);
       case Highlighted():
         highlight = event;
+      // Only the quiz screen asks for grades.
+      case QuizGraded():
+        return;
       case Notice(:final message):
         onNotice?.call(message);
       case Answered():

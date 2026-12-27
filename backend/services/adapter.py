@@ -16,6 +16,7 @@ from backend.models import (
     PreferenceKey,
     PreferenceScope,
     QASource,
+    RecallScope,
 )
 from backend.services import books, memory, preferences, timeline
 from backend.services.errors import NotFoundError
@@ -43,6 +44,14 @@ class SqliteAdapter:
     async def get_chapter_blocks(self, book_id: str, chapter_idx: int) -> dict:
         def op(conn: sqlite3.Connection) -> dict:
             return {"ok": True, **books.get_chapter_blocks(conn, book_id, chapter_idx)}
+
+        return await self._call(op)
+
+    async def start_recall(
+        self, book_id: str, scope: RecallScope | str, chapter_idx: int | None = None
+    ) -> dict:
+        def op(conn: sqlite3.Connection) -> dict:
+            return {"ok": True, **memory.recall_start(conn, book_id, scope, chapter_idx)}
 
         return await self._call(op)
 

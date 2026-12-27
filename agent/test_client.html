@@ -10,6 +10,27 @@
     <button onclick="sendCmd('repeat')">Repeat</button>
     <button onclick="sendCmd('skip')">Skip</button>
     <button id="modeBtn" onclick="toggleMode()">Mode: Normal</button>
+    <button onclick="sendMsg({type:'diagram_action',action:'walkthrough'})">Walkthrough</button>
+    <button onclick="sendMsg({type:'start_recall',scope:'on_demand'})">Start Recall</button>
+    <button onclick="sendCmd('cancel_web_search')">Cancel Web</button>
+    <button onclick="sendMsg({type:'jump_to_block',book_id:'demo_ml',chapter_idx:3,block_id:'ml_ch3_b004'})">Test ML Ch.3 (Unavailable)</button>
+  </p>
+  <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <label>Pack <select id="packSel" onchange="onPackChange()">
+      <option value="male">Male (Shubh / Ratan)</option>
+      <option value="female">Female (Ishita / Simran)</option>
+    </select></label>
+    <label>Style <select id="styleSel" onchange="sendVoice()"></select></label>
+    <label>Pitch <select id="pitchSel" onchange="sendVoice()">
+      <option value="normal">Normal</option>
+      <option value="deep">Deep</option>
+      <option value="bright">Bright</option>
+    </select></label>
+    <label>Pace <select id="paceSel" onchange="sendPace()">
+      <option value="normal">Normal</option>
+      <option value="slow">Slow</option>
+      <option value="fast">Fast</option>
+    </select></label>
   </p>
   <audio id="remoteAudio" autoplay></audio>
   <pre id="events" style="background:#f4f4f4;padding:1rem;min-height:140px;overflow:auto"></pre>
@@ -72,6 +93,31 @@ async function connect() {
   }
 }
 
+const STYLES = {
+  male: ["dramatic", "audiobook", "narration", "gentle"],
+  female: ["stories", "edtech", "companion", "clear"],
+};
+function fillStyles() {
+  const pack = document.getElementById("packSel").value;
+  const sel = document.getElementById("styleSel");
+  sel.innerHTML = "";
+  for (const s of STYLES[pack]) {
+    const opt = document.createElement("option");
+    opt.value = s; opt.textContent = s;
+    sel.appendChild(opt);
+  }
+}
+function sendVoice() {
+  sendMsg({
+    type: "set_voice",
+    pack: document.getElementById("packSel").value,
+    style: document.getElementById("styleSel").value,
+    pitch: document.getElementById("pitchSel").value,
+  });
+}
+function onPackChange() { fillStyles(); sendVoice(); }
+function sendPace() { sendMsg({ type: "set_pace", pace: document.getElementById("paceSel").value }); }
+fillStyles();
 btn.onclick = () => (pc ? disconnect() : connect());
 </script>
 </body>

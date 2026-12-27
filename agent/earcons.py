@@ -4,7 +4,7 @@ import struct
 SAMPLE_RATE = 24000
 
 
-def _tone(freq, ms, volume=0.22):
+def _tone(freq, ms, volume=0.45):
     total_samples = int(SAMPLE_RATE * ms / 1000)
     fade_samples = min(int(SAMPLE_RATE * 0.015), total_samples // 2)
     buf = bytearray()

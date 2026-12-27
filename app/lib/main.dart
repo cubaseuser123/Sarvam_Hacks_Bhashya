@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/api.dart';
 import 'data/models.dart';
 import 'data/store.dart';
 import 'home/home_screen.dart';
@@ -79,13 +80,21 @@ class _HomeState extends State<Home> {
 
   Future<void> _openBook(Book book) async {
     final store = widget.store;
+    // It may have finished, or failed, since the library was last fetched.
+    if (book.remote && !book.readable && !book.failed) {
+      await _sync();
+      if (!mounted) return;
+      book = store.books.where((b) => b.id == book.id).firstOrNull ?? book;
+    }
     if (!book.readable) {
       say(
         context,
-        book.remote ? 'The server is still preparing this book' : 'Added. Reading it needs the server',
+        book.failed
+            ? '${book.detail}. Hold the book to remove it'
+            : book.remote
+            ? 'The server is still preparing this book'
+            : 'Added. Reading it needs the server',
       );
-      // It may be ready by now.
-      if (book.remote) await _sync();
       return;
     }
     if (_opening) return;
@@ -97,6 +106,9 @@ class _HomeState extends State<Home> {
         if (server == null) return;
         text = await server.chapter(book.id, book.chapter);
       }
+    } on Refused catch (error) {
+      if (mounted) say(context, error.reason);
+      return;
     } on Object {
       if (mounted) say(context, 'Could not open the book. Is the server running?');
       return;

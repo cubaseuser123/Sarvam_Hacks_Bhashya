@@ -15,6 +15,60 @@ enum MemoryKind { saved, question, missed }
 /// The colour sets on offer; the first is the default.
 enum Colours { wood, royal, peacock, saffron }
 
+/// The server's voices: the styles of each pack, its default first.
+const voiceStyles = {
+  'male': ['dramatic', 'audiobook', 'narration', 'gentle'],
+  'female': ['stories', 'edtech', 'companion', 'clear'],
+};
+
+/// One piece of a chapter from the server: a sentence, a heading, a figure or a code sample.
+class Block {
+  const Block(this.id, this.type, this.text, {this.explanation, this.code, this.steps = const {}});
+  final String id, type, text;
+
+  /// What the AI says about a figure or code sample.
+  final String? explanation, code;
+
+  /// The words for each highlighted region of a figure.
+  final Map<String, String> steps;
+
+  factory Block.fromJson(Map<String, dynamic> j) {
+    final figure = j['diagram_spec'] as Map<String, dynamic>?;
+    final code = j['code_spec'] as Map<String, dynamic>?;
+    return Block(
+      j['block_id'] as String,
+      j['type'] as String,
+      j['raw_text'] as String? ?? '',
+      explanation: (figure?['zoom0_text'] ?? code?['purpose_explanation']) as String?,
+      code: code?['raw_code'] as String?,
+      steps: {
+        for (final s in (figure?['zoom1_steps'] as List? ?? const []).cast<Map<String, dynamic>>())
+          s['region_id'] as String: s['text'] as String,
+      },
+    );
+  }
+}
+
+/// A chapter opened from the server, with the list of the book's chapters.
+class ChapterText {
+  const ChapterText({
+    required this.index,
+    required this.title,
+    required this.blocks,
+    required this.chapters,
+    this.lastBlockId,
+  });
+  final int index;
+  final String title;
+  final List<Block> blocks;
+
+  /// (chapter number, title).
+  final List<(int, String)> chapters;
+  final String? lastBlockId;
+
+  int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
+}
+
 class Book {
   Book({
     required this.id,
@@ -23,6 +77,9 @@ class Book {
     this.progress = 0,
     this.cursor = 0,
     this.sample = false,
+    this.remote = false,
+    this.ready = true,
+    this.chapter = 1,
   });
 
   final String id, title, detail;
@@ -31,8 +88,16 @@ class Book {
   /// Index of the sentence being read.
   int cursor;
 
-  /// Sample books have text to read; added files wait for the backend.
+  /// Sample books have text to read; files added without a server wait for one.
   final bool sample;
+
+  /// A book on the server, which may still be preparing it.
+  final bool remote, ready;
+
+  /// The server's current chapter.
+  int chapter;
+
+  bool get readable => sample || remote && ready;
 
   Map<String, Object> toJson() => {
     'id': id,
@@ -41,6 +106,9 @@ class Book {
     'progress': progress,
     'cursor': cursor,
     'sample': sample,
+    'remote': remote,
+    'ready': ready,
+    'chapter': chapter,
   };
 
   factory Book.fromJson(Map<String, dynamic> j) => Book(
@@ -50,7 +118,25 @@ class Book {
     progress: (j['progress'] as num).toDouble(),
     cursor: j['cursor'] as int,
     sample: j['sample'] as bool,
+    remote: j['remote'] as bool? ?? false,
+    ready: j['ready'] as bool? ?? true,
+    chapter: j['chapter'] as int? ?? 1,
   );
+
+  /// A book card from GET /api/books.
+  factory Book.fromServer(Map<String, dynamic> j) {
+    final ready = j['status'] == 'ready';
+    final chapter = j['current_chapter_idx'] as int? ?? 1;
+    return Book(
+      id: j['book_id'] as String,
+      title: j['title'] as String,
+      detail: (ready && j['completeness'] == 'complete' ? j['author'] : j['prep_message']) as String? ?? '',
+      progress: ((j['progress_pct'] as num? ?? 0) / 100).clamp(0, 1).toDouble(),
+      remote: true,
+      ready: ready,
+      chapter: chapter < 1 ? 1 : chapter,
+    );
+  }
 }
 
 class MemoryItem {
@@ -112,6 +198,14 @@ class Prefs {
   /// en-IN, hi-IN or hi-Latn (Hinglish).
   String language = 'en-IN';
 
+  /// The server's address. Empty means the sample books, with no sound.
+  /// A shared build can carry one: `--dart-define=SERVER=https://...`.
+  String server = const String.fromEnvironment('SERVER');
+
+  String voicePack = 'male';
+  String voiceStyle = 'dramatic';
+  String voicePitch = 'normal';
+
   Map<String, Object> toJson() => {
     'name': name,
     'save_always': saveAlways,
@@ -121,6 +215,10 @@ class Prefs {
     'speed': speed,
     'depth': depth.name,
     'language': language,
+    'server': server,
+    'voice_pack': voicePack,
+    'voice_style': voiceStyle,
+    'voice_pitch': voicePitch,
   };
 
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
@@ -139,5 +237,13 @@ class Prefs {
           _ => 1,
         }
     ..depth = Depth.values.byName(j['depth'] as String)
-    ..language = j['language'] as String;
+    ..language = j['language'] as String
+    // Not saved yet, or saved empty: keep the address built into this copy of the app.
+    ..server = switch (j['server']) {
+      final String saved when saved.isNotEmpty => saved,
+      _ => const String.fromEnvironment('SERVER'),
+    }
+    ..voicePack = j['voice_pack'] as String? ?? 'male'
+    ..voiceStyle = j['voice_style'] as String? ?? 'dramatic'
+    ..voicePitch = j['voice_pitch'] as String? ?? 'normal';
 }

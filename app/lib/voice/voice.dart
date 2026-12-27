@@ -1,5 +1,6 @@
-/// The seam for live audio. A WebRTC (or WebSocket) session will implement this;
-/// screens never import a transport package.
+import '../data/models.dart';
+
+/// The seam for live audio; screens never import a transport package.
 abstract interface class VoiceSession {
   Stream<VoiceEvent> get events;
 
@@ -20,8 +21,52 @@ abstract interface class VoiceSession {
   void dispose();
 }
 
+/// A session that moves through the book by itself: the server. It reports where it is,
+/// so the app does not call [VoiceSession.read] on it.
+abstract interface class LiveSession implements VoiceSession {
+  /// Read on from this block.
+  void jumpTo(String blockId, int chapter);
+
+  /// Leave out the current block; the server records it as skipped.
+  void skip();
+
+  /// Explain the current figure step by step.
+  void walkThrough();
+
+  /// Called after a setting changes mid-book.
+  void applySettings(Prefs prefs);
+}
+
 sealed class VoiceEvent {
   const VoiceEvent();
+}
+
+/// What the server is doing. [paused] also covers the end of a chapter.
+enum Phase { reading, explaining, listening, followup, paused, recall }
+
+class PhaseChanged extends VoiceEvent {
+  const PhaseChanged(this.phase);
+  final Phase phase;
+}
+
+/// The server has moved to this block.
+class Moved extends VoiceEvent {
+  const Moved(this.blockId, this.chapter, {this.unreadable = false});
+  final String blockId;
+  final int chapter;
+  final bool unreadable;
+}
+
+/// One part of a figure is being explained.
+class Highlighted extends VoiceEvent {
+  const Highlighted(this.regionId, this.label);
+  final String regionId, label;
+}
+
+/// Something worth telling the listener, such as a failure.
+class Notice extends VoiceEvent {
+  const Notice(this.message);
+  final String message;
 }
 
 /// Words [0, count) of the sentence have been spoken.

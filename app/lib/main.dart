@@ -8,6 +8,8 @@ import 'memory/memory_screen.dart';
 import 'reader/reader_screen.dart';
 import 'theme.dart';
 import 'voice/demo_voice.dart';
+import 'voice/live_voice.dart';
+import 'voice/voice.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -49,6 +51,21 @@ class _HomeState extends State<Home> {
   MemoryKind _kind = MemoryKind.saved;
   final _pages = PageController();
   var _introDone = false;
+  var _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+  }
+
+  Future<void> _sync() async {
+    try {
+      await widget.store.sync();
+    } on Object {
+      if (mounted) say(context, 'Cannot reach the server. Check the address in Profile');
+    }
+  }
 
   @override
   void dispose() {
@@ -60,21 +77,43 @@ class _HomeState extends State<Home> {
   void _slideTo(int tab) =>
       _pages.animateToPage(tab, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
 
-  void _openBook(Book book) {
+  Future<void> _openBook(Book book) async {
     final store = widget.store;
-    if (!book.sample) {
-      say(context, 'Added. Reading it needs the backend, coming next');
+    if (!book.readable) {
+      say(
+        context,
+        book.remote ? 'The server is still preparing this book' : 'Added. Reading it needs the server',
+      );
+      // It may be ready by now.
+      if (book.remote) await _sync();
       return;
     }
+    if (_opening) return;
+    _opening = true;
+    ChapterText? text;
+    final server = store.api;
+    try {
+      if (book.remote) {
+        if (server == null) return;
+        text = await server.chapter(book.id, book.chapter);
+      }
+    } on Object {
+      if (mounted) say(context, 'Could not open the book. Is the server running?');
+      return;
+    } finally {
+      _opening = false;
+    }
+    if (!mounted) return;
     store.openBook(book);
     // Made here, once: the route builder can run again. The only place an adapter is chosen.
-    final voice = DemoVoice();
-    Navigator.push(
+    final VoiceSession voice = text == null ? DemoVoice() : LiveVoice(server!, book.id, store.prefs);
+    await Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (_) => ReaderScreen(
           store: store,
           book: book,
+          text: text,
           voice: voice,
           openMissed: () {
             setState(() => _kind = MemoryKind.missed);
@@ -83,6 +122,8 @@ class _HomeState extends State<Home> {
         ),
       ),
     );
+    // Picks up the server's record of how far the book got.
+    if (text != null && mounted) await _sync();
   }
 
   @override

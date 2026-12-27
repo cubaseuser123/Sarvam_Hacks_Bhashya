@@ -32,7 +32,13 @@ Future<void> confirmRemove(BuildContext context, AppStore store, Book book) asyn
       ],
     ),
   );
-  if (yes == true) store.removeBook(book);
+  if (yes != true) return;
+  try {
+    if (book.remote) await store.api?.remove(book.id);
+    store.removeBook(book);
+  } on Object {
+    if (context.mounted) say(context, 'Could not remove it from the server');
+  }
 }
 
 /// An upright book with a spine crease. The title is at the foot, or at the top when [compact].
@@ -90,7 +96,7 @@ class BookCover extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    book.sample
+                    book.readable
                         ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
                         : 'Not ready yet',
                     maxLines: 1,

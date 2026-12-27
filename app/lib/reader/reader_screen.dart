@@ -13,7 +13,7 @@ import 'sheets.dart';
 import 'views.dart';
 
 /// Views that flood in from the mic; the rest fade.
-const _flooded = {ReaderView.figure, ReaderView.listen, ReaderView.web};
+const _flooded = {ReaderView.figure, ReaderView.listen, ReaderView.web, ReaderView.explain};
 
 /// One screen; reading, explaining and asking are states of it, not routes.
 class ReaderScreen extends StatefulWidget {
@@ -23,6 +23,7 @@ class ReaderScreen extends StatefulWidget {
     required this.book,
     required this.voice,
     required this.openMissed,
+    this.text,
   });
   final AppStore store;
   final Book book;
@@ -31,12 +32,23 @@ class ReaderScreen extends StatefulWidget {
   final VoiceSession voice;
   final VoidCallback openMissed;
 
+  /// The server chapter to read; null for a sample book.
+  final ChapterText? text;
+
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
 class _ReaderScreenState extends State<ReaderScreen> {
-  late final c = ReaderController(widget.store, widget.book, widget.voice);
+  late final c = ReaderController(widget.store, widget.book, widget.voice, text: widget.text);
+
+  @override
+  void initState() {
+    super.initState();
+    c.onNotice = (message) {
+      if (mounted) say(context, message);
+    };
+  }
 
   @override
   void dispose() {
@@ -53,7 +65,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
         // Light sets flood the screen with a colour per state; dark ones stay dark.
         final (background, foreground) = switch (c.view) {
           ReaderView.read => (pal.reading, Palette.onA),
-          ReaderView.figure || ReaderView.walk || ReaderView.code => (pal.dark ? pal.panel : pal.b, pal.ink),
+          ReaderView.figure ||
+          ReaderView.walk ||
+          ReaderView.code ||
+          ReaderView.explain => (pal.dark ? pal.panel : pal.b, pal.ink),
           ReaderView.listen || ReaderView.answer => (pal.dark ? pal.paper : pal.c, pal.ink),
           ReaderView.web => (pal.dark ? pal.panel : pal.d, pal.ink),
         };
@@ -106,6 +121,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 ReaderView.listen => ListenView(c: c),
                                 ReaderView.answer => AnswerView(c: c),
                                 ReaderView.web => WebView(c: c),
+                                ReaderView.explain => ExplainView(c: c),
                               },
                             ),
                           ],
@@ -155,7 +171,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     children: [
                       Flexible(
                         child: Text(
-                          'Chapter 2',
+                          c.text?.title ?? 'Chapter 2',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: txt(13),

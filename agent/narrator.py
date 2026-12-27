@@ -2,6 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+import httpx
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     InputTransportMessageFrame,
@@ -45,12 +46,14 @@ from agent.blocks import (
 )
 from agent.cache import DEFAULT_CACHE_DIR, prose_cache_path, read_cache, write_cache
 from agent.earcons import get_earcon_pcm
+from agent.prism import classify_utterance, grade_recall_answer
 from agent.recall import (
     build_recall_messages,
     fetch_recall_anchors,
     format_resume_recap,
     should_run_resume_checkin,
 )
+from agent.tools import emit_action_event
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +210,10 @@ class BookNarrator(FrameProcessor):
         self.pace = 1.0
         self.cache_hits = 0
         self.cache_misses = 0
+        self.prism_calls = 0
+        self.prism_shortcuts = 0
+        self.prism_noise_filtered = 0
+        self.blocks_played = 0
         self.blocks = []
         self.book_title = ""
         self.chapter_title = ""
@@ -225,6 +232,8 @@ class BookNarrator(FrameProcessor):
         self.recall_index = 0
         self.recall_moment = None
         self.recall_finished = False
+        self._recall_graded_this_turn = False
+        self._last_recall_answer = ""
 
         self._soft_paused = False
         self._choice_block = None
@@ -234,8 +243,10 @@ class BookNarrator(FrameProcessor):
         self._choice_task = None
         self._block_task = None
         self._web_task = None
+        self._prefetch_task = None
         self._web_cancelled = False
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
+        self._http_client = httpx.AsyncClient(timeout=5.0)
 
     async def start_reading(self, book_id="demo_doet", chapter_idx=2, check_resume=True):
         self._cancel_task(self._read_task)
@@ -243,11 +254,15 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._empty_resume_task)
         self._cancel_task(self._choice_task)
         self._cancel_task(self._block_task)
+        self._cancel_task(self._prefetch_task)
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
         self._choice_task = None
         self._block_task = None
+        self._prefetch_task = None
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(timeout=5.0)
         self.book_id = book_id
         self.chapter_idx = chapter_idx
         res = await self.adapter.get_chapter_blocks(book_id, chapter_idx)
@@ -332,16 +347,23 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._choice_task)
         self._cancel_task(self._block_task)
         self._cancel_task(self._web_task)
+        self._cancel_task(self._prefetch_task)
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
         self._choice_task = None
         self._block_task = None
         self._web_task = None
+        self._prefetch_task = None
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
         logger.info(
-            "Session Voice A cache summary: hits=%d misses=%d",
+            "Session telemetry: hits=%d misses=%d prism_calls=%d shortcuts=%d noise_filtered=%d",
             self.cache_hits,
             self.cache_misses,
+            self.prism_calls,
+            self.prism_shortcuts,
+            self.prism_noise_filtered,
         )
 
     def _cancel_task(self, task_obj):
@@ -605,6 +627,10 @@ class BookNarrator(FrameProcessor):
                         self.cache_hits,
                         self.cache_misses,
                     )
+                if self._prefetch_task is None or self._prefetch_task.done():
+                    self._prefetch_task = asyncio.create_task(
+                        self._prefetch_ahead(self.current_idx, lookahead=2)
+                    )
                 if pcm:
                     for chunk in chunk_pcm(pcm):
                         await self.push_frame(
@@ -614,6 +640,15 @@ class BookNarrator(FrameProcessor):
                     # why: wait for sentence playback before advancing cursor and active_block
                     await asyncio.sleep(len(pcm) / (SAMPLE_RATE * 2))
 
+                self.blocks_played += 1
+                if self.blocks_played % 10 == 0:
+                    logger.info(
+                        "Progress telemetry (%d blocks): hits=%d misses=%d prism=%d",
+                        self.blocks_played,
+                        self.cache_hits,
+                        self.cache_misses,
+                        self.prism_calls,
+                    )
                 await self.adapter.update_session_cursor(
                     self.book_id,
                     self.chapter_idx,
@@ -766,6 +801,138 @@ class BookNarrator(FrameProcessor):
         except asyncio.CancelledError:
             return
 
+    async def _prefetch_ahead(self, start_idx, lookahead=2):
+        try:
+            voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
+            pitch_val = resolve_pitch(self.voice_pitch)
+            queued = 0
+            for block in self.blocks[start_idx + 1 :]:
+                if block.get("type") not in ("heading", "prose_sentence"):
+                    continue
+                cache_path = prose_cache_path(
+                    self.cache_dir,
+                    self.book_id,
+                    self.chapter_idx,
+                    block["block_id"],
+                    voice_a,
+                    self.pace,
+                    pitch_val,
+                )
+                if read_cache(cache_path) is None:
+                    pcm = await synthesize_pcm(
+                        self._client,
+                        block.get("raw_text") or "",
+                        language=block.get("language") or "en-IN",
+                        speaker=voice_a,
+                        pace=self.pace,
+                        pitch=pitch_val,
+                    )
+                    if pcm:
+                        write_cache(cache_path, pcm)
+                queued += 1
+                if queued >= lookahead:
+                    break
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            logger.warning("Prefetch ahead failed: %s", exc)
+
+    async def _apply_prism_shortcut(self, action):
+        if action == "continue":
+            if self.state == "INVITING_CHOICE" and self._choice_block:
+                block = self._choice_block
+                self._choice_block = None
+                await self.adapter.update_session_cursor(
+                    self.book_id,
+                    self.chapter_idx,
+                    block["block_id"],
+                    "explained",
+                )
+                await self._play_earcon("exit_ai")
+                self.current_idx = self._find_block_index(block["block_id"]) + 1
+                self._start_prose_loop()
+                return True
+            await self._apply_transport_command("continue")
+            return True
+
+        if action in ("pause", "repeat", "skip"):
+            await self._apply_transport_command(action)
+            return True
+
+        if action == "walkthrough_diagram":
+            if not self.active_diagram_block:
+                return False
+            self._cancel_task(self._block_task)
+            self._block_task = asyncio.create_task(
+                self._run_walkthrough(self.active_diagram_block)
+            )
+            return True
+
+        if action == "read_literal_code":
+            if not self.last_code_block:
+                return False
+            self._cancel_task(self._block_task)
+            self._block_task = asyncio.create_task(
+                self._speak_once_and_resume(
+                    self.last_code_block,
+                    "code_literal",
+                    format_code_speech(self.last_code_block, literal=True),
+                )
+            )
+            return True
+
+        if action == "read_citation":
+            if not self.last_citation_block:
+                return False
+            self._cancel_task(self._block_task)
+            self._block_task = asyncio.create_task(
+                self._speak_once_and_resume(
+                    self.last_citation_block,
+                    "citation",
+                    self.last_citation_block.get("raw_text") or "",
+                )
+            )
+            return True
+
+        if action == "toggle_busy_mode":
+            new_mode = "busy" if self.mode == "normal" else "normal"
+            self.mode = new_mode
+            self.prefs["mode"] = new_mode
+            await self.adapter.set_preference(self.book_id, "mode", new_mode, "book")
+            await self._play_earcon("listening_saved")
+            await emit_action_event(self, "", "Mode: " + new_mode, status="ok")
+            if self._soft_paused:
+                await self._resume_from_interrupted(play_exit_earcon=False)
+            return True
+
+        if action in ("speed_up", "slow_down"):
+            if self.pace < 0.95:
+                cur_name = "slow"
+            elif self.pace > 1.1:
+                cur_name = "fast"
+            else:
+                cur_name = "normal"
+
+            if action == "speed_up":
+                new_name = "normal" if cur_name == "slow" else "fast"
+            else:
+                new_name = "normal" if cur_name == "fast" else "slow"
+
+            self.pace = resolve_pace(new_name)
+            self.prefs["pace"] = new_name
+            await self.push_frame(
+                TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
+                FrameDirection.DOWNSTREAM,
+            )
+            await self.adapter.set_preference(self.book_id, "pace", new_name, "book")
+            await self._play_earcon("listening_saved")
+            await emit_action_event(self, "", "Pace: " + new_name, status="ok")
+            if self._soft_paused:
+                await self._resume_from_interrupted(play_exit_earcon=False)
+            return True
+
+        return False
+
     async def cancel_web_search(self):
         if self._web_task and not self._web_task.done():
             self._web_cancelled = True
@@ -875,6 +1042,8 @@ class BookNarrator(FrameProcessor):
         res = await self.adapter.update_anchor_mastery(anchor_id, mastery)
         if not res.get("ok"):
             return res
+        self._recall_graded_this_turn = True
+        self._last_recall_answer = ""
         self.recall_index += 1
         if self.recall_index < len(self.recall_anchors):
             return {
@@ -1147,6 +1316,8 @@ class BookNarrator(FrameProcessor):
                     FrameDirection.DOWNSTREAM,
                 )
                 if self.recall_anchors:
+                    self._last_recall_answer = text
+                    self._recall_graded_this_turn = False
                     idx = min(self.recall_index, len(self.recall_anchors) - 1)
                     anchor = self.recall_anchors[idx]
                     remaining = max(0, len(self.recall_anchors) - 1 - idx)
@@ -1214,6 +1385,28 @@ class BookNarrator(FrameProcessor):
                 )
                 return
 
+            route = await classify_utterance(
+                self.api_key,
+                text,
+                state=self.state,
+                has_diagram=bool(self.active_diagram_block),
+                has_code=bool(self.last_code_block),
+                http_client=self._http_client,
+            )
+            self.prism_calls += 1
+            if route.get("action") == "ignore_noise":
+                self.prism_noise_filtered += 1
+                if self._soft_paused:
+                    await self._resume_from_interrupted(play_exit_earcon=False)
+                elif self.state == "FOLLOWUP_WINDOW":
+                    await self._start_followup_window()
+                return
+            if route.get("action") and route["action"] != "needs_llm":
+                handled = await self._apply_prism_shortcut(route["action"])
+                if handled:
+                    self.prism_shortcuts += 1
+                    return
+
             if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") or self._soft_paused:
                 was_soft_paused = self._soft_paused
                 self._cancel_task(self._read_task)
@@ -1266,6 +1459,27 @@ class BookNarrator(FrameProcessor):
 
         if isinstance(frame, BotStoppedSpeakingFrame):
             if self.state == "RECALL_CHECKIN":
+                if self._last_recall_answer and not self._recall_graded_this_turn and self.recall_anchors:
+                    idx = min(self.recall_index, len(self.recall_anchors) - 1)
+                    anchor = self.recall_anchors[idx]
+                    mastery = await grade_recall_answer(
+                        self.api_key,
+                        anchor.get("prompt") or "",
+                        self._last_recall_answer,
+                        self._latest_assistant_reply(),
+                        http_client=self._http_client,
+                    )
+                    self.prism_calls += 1
+                    grade_res = await self.record_recall_grade(anchor["anchor_id"], mastery)
+                    self._last_recall_answer = ""
+                    if grade_res.get("ok"):
+                        await self._play_earcon("listening_saved")
+                        await emit_action_event(
+                            self,
+                            "",
+                            "Recall graded: " + mastery,
+                            status="ok",
+                        )
                 if self.recall_finished:
                     await self._exit_recall_to_reading()
                 await self.push_frame(frame, direction)

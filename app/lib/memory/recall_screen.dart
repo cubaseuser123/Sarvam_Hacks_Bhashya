@@ -6,11 +6,15 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
-import '../reader/motion.dart';
 import '../theme.dart';
 import '../voice/live_voice.dart';
 import '../voice/voice.dart';
+import '../voice/voice_ring.dart';
 import '../widgets.dart';
+
+/// Ring colours that stand out on the quiz's backgrounds.
+const _mint = Color(0xFFBFD8CC);
+const _terracotta = Color(0xFF9E4630);
 
 /// Spoken quiz over saved lines: a question, then feedback. With a server the question is
 /// asked aloud and the answer is heard and graded; without one the screens are only shown.
@@ -42,6 +46,7 @@ class _RecallScreenState extends State<RecallScreen> {
   int _at = 0;
   bool _answered = false;
   Mastery? _grade;
+  final _levels = ValueNotifier<Levels?>(null);
 
   @override
   void initState() {
@@ -59,6 +64,7 @@ class _RecallScreenState extends State<RecallScreen> {
   void dispose() {
     _sub?.cancel();
     _voice?.dispose();
+    _levels.dispose();
     super.dispose();
   }
 
@@ -73,6 +79,8 @@ class _RecallScreenState extends State<RecallScreen> {
           _grade = mastery;
           _answered = true;
         });
+      case Levels():
+        _levels.value = event;
       case Notice(:final message):
         say(context, message);
       default:
@@ -113,8 +121,9 @@ class _RecallScreenState extends State<RecallScreen> {
       label: live ? 'Listening' : 'Done answering',
       color: pal.ink,
       fg: pal.paper,
-      size: 110,
-      iconSize: 52,
+      // Smaller in a live call, where the ring around it is what moves.
+      size: live ? 72 : 110,
+      iconSize: live ? 34 : 52,
       // The server hears the end of an answer by itself.
       onTap: live ? () {} : () => setState(() => _answered = true),
     );
@@ -145,8 +154,16 @@ class _RecallScreenState extends State<RecallScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.only(bottom: 56),
-          child: live ? Pulse(color: pal.ink, child: mic) : mic,
+          padding: EdgeInsets.only(bottom: live ? 28 : 56),
+          child: live
+              ? VoiceRing(
+                  levels: _levels,
+                  size: 72,
+                  you: pal.dark ? _mint : pal.a,
+                  model: pal.dark ? pal.a : _terracotta,
+                  child: mic,
+                )
+              : mic,
         ),
       ],
     );
@@ -169,6 +186,18 @@ class _RecallScreenState extends State<RecallScreen> {
               Text(headline, style: txt(62, weight: 800, height: .92)),
               Text(_items[_at].text, style: txt(24)),
               Text(note, style: txt(16)),
+              // The feedback is spoken while this screen is up.
+              if (_voice != null)
+                Center(
+                  child: VoiceRing(
+                    levels: _levels,
+                    size: 44,
+                    you: pal.ink,
+                    model: pal.dark ? pal.a : pal.ink,
+                    idle: '',
+                    child: CircleAvatar(radius: 22, backgroundColor: pal.dark ? pal.a : pal.ink),
+                  ),
+                ),
             ],
           ),
         ),

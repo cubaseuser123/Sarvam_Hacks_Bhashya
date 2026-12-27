@@ -73,6 +73,12 @@ class QuizGraded extends VoiceEvent {
   final Mastery mastery;
 }
 
+/// How loud you and the model are right now, each 0 (silent) to 1.
+class Levels extends VoiceEvent {
+  const Levels(this.you, this.model);
+  final double you, model;
+}
+
 /// Something worth telling the listener, such as a failure.
 class Notice extends VoiceEvent {
   const Notice(this.message);

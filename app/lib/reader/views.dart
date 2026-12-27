@@ -4,6 +4,7 @@ import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
 import '../theme.dart';
+import '../voice/voice_ring.dart';
 import '../widgets.dart';
 import 'motion.dart';
 import 'reader_controller.dart';
@@ -405,27 +406,28 @@ class ListenView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = c.store.pal.ink;
+    final live = c.live != null;
+    final mic = Btn.icon(
+      Ph.mic,
+      label: 'Finish speaking',
+      color: ink,
+      fg: c.store.pal.paper,
+      size: live ? 110 : 150,
+      iconSize: live ? 52 : 70,
+      onTap: c.finishListening,
+    );
     return Column(
       children: [
         Expanded(
           child: Fill(
             main: MainAxisAlignment.center,
             cross: CrossAxisAlignment.center,
-            spacing: 56,
+            spacing: live ? 32 : 56,
             children: [
               Text("I'm listening", textAlign: TextAlign.center, style: txt(54, weight: 800, height: .95)),
-              Pulse(
-                color: ink,
-                child: Btn.icon(
-                  Ph.mic,
-                  label: 'Finish speaking',
-                  color: ink,
-                  fg: c.store.pal.paper,
-                  size: 150,
-                  iconSize: 70,
-                  onTap: c.finishListening,
-                ),
-              ),
+              live
+                  ? VoiceRing(levels: c.levels, size: 110, you: ink, model: ink, child: mic)
+                  : Pulse(color: ink, child: mic),
               Text(
                 c.live == null
                     ? 'Ask your question.\nThe book is paused on your sentence.'

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -45,6 +46,21 @@ VoiceEvent? parseServerMessage(String text) {
   }
   return null;
 }
+
+/// How loud the mic and the server's audio are, from WebRTC's own statistics.
+Levels levelsFrom(Iterable<StatsReport> reports) {
+  var you = 0.0, model = 0.0;
+  for (final report in reports) {
+    final level = (report.values['audioLevel'] as num?)?.toDouble();
+    if (level == null) continue;
+    if (report.type == 'media-source') you = level;
+    if (report.type == 'inbound-rtp') model = level;
+  }
+  return Levels(_loudness(you), _loudness(model));
+}
+
+// ponytail: noise floor and ceiling are estimates; tune if a phone's ring barely moves or never rests.
+double _loudness(double level) => ((sqrt(level) - .1) / .45).clamp(0.0, 1.0);
 
 /// Live audio with the server over WebRTC: the mic goes up, the book comes back,
 /// and a data channel carries the commands and what is being read.
@@ -136,8 +152,21 @@ class LiveVoice implements LiveSession {
         RTCSessionDescription(answer['sdp'] as String, answer['type'] as String),
       );
       await Helper.setSpeakerphoneOn(true);
+      unawaited(_meter(peer));
     } on Object catch (error) {
       _lost('Could not reach the server: $error');
+    }
+  }
+
+  /// Reports the levels ten times a second, for as long as the call is open.
+  Future<void> _meter(RTCPeerConnection peer) async {
+    try {
+      while (!_closed) {
+        _emit(levelsFrom(await peer.getStats()));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } on Object {
+      // Only the ring around the mic depends on this.
     }
   }
 

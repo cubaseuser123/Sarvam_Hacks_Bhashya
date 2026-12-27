@@ -8,6 +8,22 @@ import '../reader/sheets.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
+/// The round button at the top right that opens [ProfileScreen].
+class ProfileButton extends StatelessWidget {
+  const ProfileButton({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) => Btn.icon(
+    Ph.user,
+    label: 'Profile',
+    color: store.pal.soft,
+    fg: store.pal.ink,
+    onTap: () =>
+        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
+  );
+}
+
 /// What is on this phone, the name shown on Home, and a way into reading settings.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.store});

@@ -45,6 +45,9 @@ class ReaderController extends ChangeNotifier {
   /// The figure part being explained.
   Highlighted? highlight;
 
+  /// Apart from the rest: it changes ten times a second and only the mic ring needs it.
+  final levels = ValueNotifier<Levels?>(null);
+
   /// Until the server reports a block of the open chapter, its reports are about something else:
   /// it starts on its demo book before it hears which book was asked for.
   var _inStep = false;
@@ -252,6 +255,9 @@ class ReaderController extends ChangeNotifier {
       // Only the quiz screen asks for grades.
       case QuizGraded():
         return;
+      case Levels():
+        levels.value = event;
+        return;
       case Notice(:final message):
         onNotice?.call(message);
       case Answered():
@@ -339,6 +345,7 @@ class ReaderController extends ChangeNotifier {
     _autoReturn?.cancel();
     _sub.cancel();
     voice.dispose();
+    levels.dispose();
     super.dispose();
   }
 }

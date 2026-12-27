@@ -155,6 +155,24 @@ void main() {
     );
     expect(voice.sent, ['settings', 'quiz 0 ${lines[0]}']);
 
+    // The ring says who is being heard.
+    expect(find.text('Connecting…'), findsOneWidget);
+    Future<void> hear(double you, double model, String label) async {
+      voice.controller.add(Levels(you, model));
+      await tester.pump();
+      expect(find.text(label), findsOneWidget);
+    }
+
+    await hear(0, .6, 'Speaking…');
+    await hear(.6, 0, "You're speaking");
+    // A gap between words does not flicker; a real silence does end it.
+    await hear(0, 0, "You're speaking");
+    for (var i = 0; i < 6; i++) {
+      voice.controller.add(const Levels(0, 0));
+      voice.controller.add(Levels(0, 0));
+    }
+    await hear(0, 0, 'Listening');
+
     voice.say({'type': 'quiz_result', 'id': '0', 'mastery': 'solid'});
     await tester.pump();
     expect(find.text('Got it'), findsOneWidget);

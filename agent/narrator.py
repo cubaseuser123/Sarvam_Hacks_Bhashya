@@ -84,6 +84,15 @@ STATE_TO_CLIENT = {
 }
 
 
+QUIZ_FEEDBACK = {
+    "solid": "Their answer is right. Say so.",
+    "shaky": "Their answer is only partly right. Say what was missing. Mention as right only what they "
+    "really said, and if nothing in it is right, say it is not right.",
+    "revisit": "Their answer is wrong or about something else. Say gently but clearly that it is not right, "
+    "without praising it, then tell them what the line means.",
+}
+
+
 def extract_keyterms(blocks, limit=50):
     terms = []
     seen = set()
@@ -1114,17 +1123,12 @@ class BookNarrator(FrameProcessor):
             await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
             await self._set_state("RECALL_CHECKIN")
             await self._quiz_turn(
-                "Ask the listener, in one short sentence, to explain this saved line in their own words. "
-                "Do not explain it yourself."
+                "Ask the listener, in one short sentence, to say what this saved line means in their own words. "
+                "Do not ask for anything the line does not say, and do not explain it yourself."
             )
 
     async def _answer_quiz(self, answer):
-        await self._quiz_turn(
-            "[Listener Answer]\n" + answer + "\n"
-            "Tell the listener, speaking to them as 'you', in one or two short sentences what they got "
-            "right and anything important they missed. Their own words are fine. "
-            "Do not ask another question."
-        )
+        # why: graded before replying, so the spoken feedback cannot praise a wrong answer
         item = self.quiz
         mastery = await grade_recall_answer(
             self.api_key,
@@ -1139,6 +1143,10 @@ class BookNarrator(FrameProcessor):
                 message={"type": "quiz_result", "id": item["id"], "mastery": mastery}
             ),
             FrameDirection.DOWNSTREAM,
+        )
+        await self._quiz_turn(
+            "[Listener Answer]\n" + answer + "\n" + QUIZ_FEEDBACK.get(mastery, QUIZ_FEEDBACK["shaky"])
+            + " Speak to the listener as 'you', in at most two short sentences. Do not ask another question."
         )
 
     async def _quiz_turn(self, instruction):

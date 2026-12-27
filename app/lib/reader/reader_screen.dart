@@ -82,49 +82,53 @@ class _ReaderScreenState extends State<ReaderScreen> {
             value: c.view == ReaderView.read ? SystemUiOverlayStyle.light : pal.overPaper,
             child: Scaffold(
               backgroundColor: background,
-              body: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 600),
-                switchInCurve: Curves.easeInOutCubic,
-                switchOutCurve: const Threshold(0),
-                layoutBuilder: (current, previous) =>
-                    Stack(fit: StackFit.expand, children: [...previous, ?current]),
-                // Every child keeps the same wrapper in and out, so nothing remounts mid-transition.
-                transitionBuilder: (child, animation) {
-                  final view = (child.key! as ValueKey<ReaderView>).value;
-                  return _flooded.contains(view)
-                      ? AnimatedBuilder(
-                          animation: animation,
-                          child: child,
-                          builder: (context, child) =>
-                              ClipPath(clipper: Flood(animation.value), child: child),
-                        )
-                      : FadeTransition(opacity: animation, child: child);
-                },
-                child: KeyedSubtree(
-                  key: ValueKey(c.view),
-                  child: ColoredBox(
-                    color: background,
-                    child: DefaultTextStyle(
-                      style: txt(16, color: foreground),
-                      child: SafeArea(
-                        child: Column(
-                          children: [
-                            _bar(context, foreground),
-                            Expanded(
-                              child: switch (c.view) {
-                                ReaderView.read => ReadView(c: c),
-                                ReaderView.figure => FigureView(c: c),
-                                ReaderView.walk => WalkView(c: c),
-                                ReaderView.code => CodeView(c: c),
-                                ReaderView.listen => ListenView(c: c),
-                                ReaderView.answer => AnswerView(c: c),
-                                ReaderView.web => WebView(c: c),
-                                ReaderView.explain => ExplainView(c: c),
-                              },
-                            ),
-                          ],
+              body: LinkBanner(
+                state: c.link,
+                onRetry: () => c.live?.retry(),
+                child: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 600),
+                  switchInCurve: Curves.easeInOutCubic,
+                  switchOutCurve: const Threshold(0),
+                  layoutBuilder: (current, previous) =>
+                      Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                  // Every child keeps the same wrapper in and out, so nothing remounts mid-transition.
+                  transitionBuilder: (child, animation) {
+                    final view = (child.key! as ValueKey<ReaderView>).value;
+                    return _flooded.contains(view)
+                        ? AnimatedBuilder(
+                            animation: animation,
+                            child: child,
+                            builder: (context, child) =>
+                                ClipPath(clipper: Flood(animation.value), child: child),
+                          )
+                        : FadeTransition(opacity: animation, child: child);
+                  },
+                  child: KeyedSubtree(
+                    key: ValueKey(c.view),
+                    child: ColoredBox(
+                      color: background,
+                      child: DefaultTextStyle(
+                        style: txt(16, color: foreground),
+                        child: SafeArea(
+                          child: Column(
+                            children: [
+                              _bar(context, foreground),
+                              Expanded(
+                                child: switch (c.view) {
+                                  ReaderView.read => ReadView(c: c),
+                                  ReaderView.figure => FigureView(c: c),
+                                  ReaderView.walk => WalkView(c: c),
+                                  ReaderView.code => CodeView(c: c),
+                                  ReaderView.listen => ListenView(c: c),
+                                  ReaderView.answer => AnswerView(c: c),
+                                  ReaderView.web => WebView(c: c),
+                                  ReaderView.explain => ExplainView(c: c),
+                                },
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

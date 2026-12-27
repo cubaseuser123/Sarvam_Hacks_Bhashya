@@ -43,6 +43,9 @@ class _RecallScreenState extends State<RecallScreen> {
   int _at = 0;
   bool _answered = false;
   Mastery? _grade;
+
+  /// Set while the call to the server is down.
+  LinkState? _link;
   final _levels = ValueNotifier<Levels?>(null);
 
   @override
@@ -77,6 +80,12 @@ class _RecallScreenState extends State<RecallScreen> {
         });
       case Levels():
         _levels.value = event;
+      case Link(:final state):
+        setState(() => _link = state == LinkState.up ? null : state);
+        // A new call knows nothing, so an open question is asked again.
+        if (state != LinkState.up) return;
+        _voice?.applySettings(widget.store.prefs);
+        if (!_answered) _ask();
       case Notice(:final message):
         say(context, message);
       default:
@@ -104,7 +113,13 @@ class _RecallScreenState extends State<RecallScreen> {
         backgroundColor: pal.dark ? pal.paper : (_answered ? pal.c : pal.d),
         body: DefaultTextStyle(
           style: txt(16, color: pal.ink),
-          child: SafeArea(child: _answered ? _feedback(pal, last) : _question(pal, last)),
+          child: SafeArea(
+            child: LinkBanner(
+              state: _link,
+              onRetry: () => _voice?.retry(),
+              child: _answered ? _feedback(pal, last) : _question(pal, last),
+            ),
+          ),
         ),
       ),
     );

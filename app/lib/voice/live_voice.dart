@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../data/api.dart';
@@ -65,11 +66,20 @@ double _loudness(double level) => ((sqrt(level) - .1) / .45).clamp(0.0, 1.0);
 /// Live audio with the server over WebRTC: the mic goes up, the book comes back,
 /// and a data channel carries the commands and what is being read.
 class LiveVoice implements LiveSession {
-  LiveVoice(this._api, this._bookId, Prefs prefs) {
-    _connect(prefs);
+  LiveVoice(this._api, this._bookId, this._prefs) {
+    _start();
   }
 
   final Api _api;
+
+  /// The store's own settings, so a new call gets them as they are by then.
+  final Prefs _prefs;
+
+  /// How long to wait before each new try, about half a minute in all.
+  static const _retryAfter = [1, 2, 4, 8, 8, 8];
+
+  /// A drop often heals by itself within this.
+  static const _grace = Duration(seconds: 4);
 
   /// Null for a quiz, which needs no book.
   final String? _bookId;
@@ -80,6 +90,9 @@ class LiveVoice implements LiveSession {
   MediaStream? _mic;
   Phase? _phase;
   var _closed = false;
+  var _down = false;
+  var _retrying = false;
+  Timer? _dropped;
 
   /// Commands given before the channel is open.
   final _waiting = <Map<String, Object>>[];
@@ -91,29 +104,78 @@ class LiveVoice implements LiveSession {
     if (!_closed) _events.add(event);
   }
 
-  Future<void> _connect(Prefs prefs) async {
-    try {
-      if (_bookId case final book?) await _api.savePrefs(book, prefs);
+  Future<void> _start() async {
+    if (!await _connect()) await _reconnect();
+  }
+
+  /// Starts new calls until one holds or the tries run out.
+  Future<void> _reconnect() async {
+    if (_closed || _retrying) return;
+    _retrying = true;
+    _down = true;
+    _waiting.clear();
+    _emit(const Link(LinkState.down));
+    for (final seconds in _retryAfter) {
+      _hangUp();
+      await Future<void>.delayed(Duration(seconds: seconds));
       if (_closed) return;
+      if (await _connect()) {
+        _retrying = false;
+        _down = false;
+        _phase = null;
+        return _emit(const Link(LinkState.up));
+      }
+      if (_closed) return;
+    }
+    _hangUp();
+    _retrying = false;
+    _emit(const Link(LinkState.lost));
+  }
+
+  /// One try at a call. True once its data channel is open.
+  Future<bool> _connect() async {
+    try {
+      if (_bookId case final book?) await _api.savePrefs(book, _prefs);
+      if (_closed) return false;
       // STUN finds the phone's public address, needed once the server is not on the same network.
-      final peer = _peer = await createPeerConnection({
+      final peer = await createPeerConnection({
         'iceServers': [
           {'urls': 'stun:stun.l.google.com:19302'},
         ],
       });
-      if (_closed) return dispose();
+      if (_closed) {
+        await peer.close();
+        return false;
+      }
+      _peer = peer;
+      final open = Completer<void>();
+      // Anything a call that has been hung up still reports is ignored.
       peer.onConnectionState = (state) {
-        if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-            state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-          _lost('Lost the connection to the server');
+        if (peer != _peer || !open.isCompleted) return;
+        switch (state) {
+          case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+            _reconnect();
+          case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+            _dropped ??= Timer(_grace, _reconnect);
+          case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+            _dropped?.cancel();
+            _dropped = null;
+          default:
+            break;
         }
       };
 
       final channel = _channel = await peer.createDataChannel('data', RTCDataChannelInit());
       channel.onDataChannelState = (state) {
-        if (state != RTCDataChannelState.RTCDataChannelOpen) return;
-        _waiting.forEach(_send);
-        _waiting.clear();
+        if (peer != _peer) return;
+        if (state == RTCDataChannelState.RTCDataChannelOpen && !open.isCompleted) {
+          _waiting.forEach(_send);
+          _waiting.clear();
+          open.complete();
+        } else if (state == RTCDataChannelState.RTCDataChannelClosed && open.isCompleted) {
+          // The server ended the call, as when it is restarted.
+          _reconnect();
+        }
       };
       channel.onMessage = (message) {
         final event = parseServerMessage(message.text);
@@ -123,13 +185,20 @@ class LiveVoice implements LiveSession {
       };
 
       try {
-        final mic = _mic = await navigator.mediaDevices.getUserMedia({'audio': true});
+        final mic = _mic ?? await navigator.mediaDevices.getUserMedia({'audio': true});
+        if (_closed) {
+          // Left while the mic was opening: nothing else would turn it off.
+          mic.getTracks().forEach((track) => track.stop());
+          mic.dispose();
+          return false;
+        }
+        _mic = mic;
         for (final track in mic.getAudioTracks()) {
           await peer.addTrack(track, mic);
         }
       } on Object {
         // Refused or missing: the book can still be heard.
-        _emit(const Notice('No microphone, so you cannot ask questions'));
+        if (!_retrying) _emit(const Notice('No microphone, so you cannot ask questions'));
         await peer.addTransceiver(
           kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
           init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
@@ -147,21 +216,24 @@ class LiveVoice implements LiveSession {
       await gathered.future.timeout(const Duration(seconds: 2), onTimeout: () {});
       final offer = (await peer.getLocalDescription())!;
       final answer = await _api.offer(offer.sdp!, offer.type!);
-      if (_closed) return;
+      if (_closed) return false;
       await peer.setRemoteDescription(
         RTCSessionDescription(answer['sdp'] as String, answer['type'] as String),
       );
       await Helper.setSpeakerphoneOn(true);
       unawaited(_meter(peer));
+      await open.future.timeout(const Duration(seconds: 8));
+      return !_closed;
     } on Object catch (error) {
-      _lost('Could not reach the server: $error');
+      debugPrint('Could not reach the server: $error');
+      return false;
     }
   }
 
   /// Reports the levels ten times a second, for as long as the call is open.
   Future<void> _meter(RTCPeerConnection peer) async {
     try {
-      while (!_closed) {
+      while (!_closed && peer == _peer) {
         _emit(levelsFrom(await peer.getStats()));
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
@@ -170,12 +242,24 @@ class LiveVoice implements LiveSession {
     }
   }
 
-  void _lost(String message) {
-    _emit(Notice(message));
-    _emit(const PhaseChanged(Phase.paused));
+  /// Ends the current call. The mic is kept for the next one.
+  void _hangUp() {
+    _dropped?.cancel();
+    _dropped = null;
+    final channel = _channel, peer = _peer;
+    _channel = null;
+    _peer = null;
+    channel?.close();
+    peer?.close();
+    _emit(const Levels(0, 0));
   }
 
+  @override
+  void retry() => _reconnect();
+
   void _send(Map<String, Object> message) {
+    // Dropped while the call is down: the screen says where it was once it is back.
+    if (_down) return;
     final channel = _channel;
     if (channel?.state != RTCDataChannelState.RTCDataChannelOpen) return _waiting.add(message);
     channel!.send(RTCDataChannelMessage(jsonEncode(message)));
@@ -241,13 +325,10 @@ class LiveVoice implements LiveSession {
   @override
   void dispose() {
     _closed = true;
+    _hangUp();
     _mic?.getTracks().forEach((track) => track.stop());
     _mic?.dispose();
-    _channel?.close();
-    _peer?.close();
     _mic = null;
-    _channel = null;
-    _peer = null;
     if (!_events.isClosed) _events.close();
   }
 }

@@ -132,16 +132,19 @@ class ProfileScreen extends StatelessWidget {
                       onTap: () => _editName(context),
                     ),
                     const SizedBox(height: 12),
-                    _ProfileRow(
-                      pal: pal,
-                      icon: Ph.link,
-                      label: 'Server',
-                      value: store.prefs.server.isEmpty
-                          ? 'Not set'
-                          : store.prefs.server.replaceFirst(RegExp('^https?://'), ''),
-                      onTap: () => _editServer(context),
-                    ),
-                    const SizedBox(height: 12),
+                    // Only for development: a shared build already knows its server.
+                    if (builtServer.isEmpty) ...[
+                      _ProfileRow(
+                        pal: pal,
+                        icon: Ph.link,
+                        label: 'Server',
+                        value: store.prefs.server.isEmpty
+                            ? 'Not set'
+                            : store.prefs.server.replaceFirst(RegExp('^https?://'), ''),
+                        onTap: () => _editServer(context),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     _ProfileRow(
                       pal: pal,
                       icon: Ph.sliders,

@@ -42,6 +42,9 @@ class ReaderController extends ChangeNotifier {
   /// Set by the screen to show the listener what the server reports.
   void Function(String message)? onNotice;
 
+  /// Set while the call to the server is down.
+  LinkState? link;
+
   /// The figure part being explained.
   Highlighted? highlight;
 
@@ -143,6 +146,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   void skip() {
+    if (link != null) return;
     store.remember(
       MemoryItem(
         kind: MemoryKind.missed,
@@ -189,6 +193,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   void listen() {
+    if (link != null) return;
     if (live == null) {
       show(ReaderView.listen);
     } else {
@@ -258,6 +263,8 @@ class ReaderController extends ChangeNotifier {
       case Levels():
         levels.value = event;
         return;
+      case Link(:final state):
+        _onLink(state);
       case Notice(:final message):
         onNotice?.call(message);
       case Answered():
@@ -274,6 +281,18 @@ class ReaderController extends ChangeNotifier {
         );
     }
     notifyListeners();
+  }
+
+  /// A new call starts from nothing, so it is told the settings and the place again.
+  void _onLink(LinkState state) {
+    link = state == LinkState.up ? null : state;
+    // A question being asked cannot be carried over.
+    if (view == ReaderView.listen) view = ReaderView.read;
+    if (state != LinkState.up) return;
+    _inStep = false;
+    highlight = null;
+    live?.applySettings(store.prefs);
+    _readSentence();
   }
 
   /// The server changes what is on screen. An answer stays up until its own timer ends.

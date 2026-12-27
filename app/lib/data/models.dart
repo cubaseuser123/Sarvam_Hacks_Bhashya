@@ -181,6 +181,10 @@ class MemoryItem {
   );
 }
 
+/// The hosted server, carried by a shared build: `--dart-define=SERVER=https://...`.
+/// Empty in a build for development, where the address is typed in Profile.
+const builtServer = String.fromEnvironment('SERVER');
+
 class Prefs {
   /// The name shown on Home and Profile. There are no accounts yet.
   String name = 'User';
@@ -199,8 +203,7 @@ class Prefs {
   String language = 'en-IN';
 
   /// The server's address. Empty means the sample books, with no sound.
-  /// A shared build can carry one: `--dart-define=SERVER=https://...`.
-  String server = const String.fromEnvironment('SERVER');
+  String server = builtServer;
 
   String voicePack = 'male';
   String voiceStyle = 'dramatic';
@@ -238,11 +241,8 @@ class Prefs {
         }
     ..depth = Depth.values.byName(j['depth'] as String)
     ..language = j['language'] as String
-    // Not saved yet, or saved empty: keep the address built into this copy of the app.
-    ..server = switch (j['server']) {
-      final String saved when saved.isNotEmpty => saved,
-      _ => const String.fromEnvironment('SERVER'),
-    }
+    // A built-in address wins, or an old typed one would stick with no way to change it.
+    ..server = builtServer.isNotEmpty ? builtServer : j['server'] as String? ?? ''
     ..voicePack = j['voice_pack'] as String? ?? 'male'
     ..voiceStyle = j['voice_style'] as String? ?? 'dramatic'
     ..voicePitch = j['voice_pitch'] as String? ?? 'normal';

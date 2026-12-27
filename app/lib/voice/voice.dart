@@ -38,6 +38,9 @@ abstract interface class LiveSession implements VoiceSession {
 
   /// Ask about one saved line aloud and listen for the answer, which comes back graded.
   void askQuiz(String id, String line);
+
+  /// Try the server again after giving up on it.
+  void retry();
 }
 
 sealed class VoiceEvent {
@@ -77,6 +80,16 @@ class QuizGraded extends VoiceEvent {
 class Levels extends VoiceEvent {
   const Levels(this.you, this.model);
   final double you, model;
+}
+
+/// [down] is being retried, [lost] has been given up on until asked again.
+enum LinkState { up, down, lost }
+
+/// The call to the server dropped or came back. After [LinkState.up] the server has started
+/// afresh, so the screen says again where it was.
+class Link extends VoiceEvent {
+  const Link(this.state);
+  final LinkState state;
 }
 
 /// Something worth telling the listener, such as a failure.

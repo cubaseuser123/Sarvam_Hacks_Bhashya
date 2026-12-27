@@ -19,7 +19,7 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
 Then in the app: Profile, Server, and enter the computer's address, for example `192.168.1.5:8000`. The phone must be on the same Wi-Fi.
 
-A build for others can carry the address: `flutter build apk --dart-define=SERVER=https://your-server`.
+A build for others carries the address, which also hides the Server line in Profile: `flutter build apk --release --dart-define=SERVER=https://your-server`.
 
 - `lib/data/` saved data, sample content and the server's REST calls
 - `lib/voice/` the voice interface: live audio with the server, and the silent stand-in

@@ -30,6 +30,7 @@ from agent.audio import (
     PITCH_PRESETS,
     SAMPLE_RATE,
     VOICE_PACKS,
+    VoiceUnavailable,
     chunk_pcm,
     resolve_pace,
     resolve_pitch,
@@ -245,6 +246,8 @@ class BookNarrator(FrameProcessor):
         self._web_task = None
         self._prefetch_task = None
         self._web_cancelled = False
+        self._load_lock = asyncio.Lock()
+        self._client_chose = False
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
         self._http_client = httpx.AsyncClient(timeout=5.0)
 
@@ -340,6 +343,12 @@ class BookNarrator(FrameProcessor):
 
         self._start_prose_loop()
 
+    async def start_default(self):
+        """The book to open on connect, unless the client has already asked for one."""
+        async with self._load_lock:
+            if not self._client_chose:
+                await self.start_reading("demo_doet", 2)
+
     async def stop_all(self):
         self._cancel_task(self._read_task)
         self._cancel_task(self._followup_task)
@@ -423,6 +432,8 @@ class BookNarrator(FrameProcessor):
         await self._set_state("NARRATING_PROSE")
         try:
             while self.current_idx < len(self.blocks):
+                # why: an old jump or interruption must not pull a later pause/play backwards
+                self.interrupted_block_id = None
                 block = self.blocks[self.current_idx]
                 block_type = block.get("type")
 
@@ -673,6 +684,20 @@ class BookNarrator(FrameProcessor):
             await self._set_state("IDLE")
         except asyncio.CancelledError:
             return
+        except VoiceUnavailable as exc:
+            await self._voice_failed(exc)
+
+    async def _voice_failed(self, exc):
+        """The block is not marked read, so play tries it again."""
+        await self.push_frame(
+            OutputTransportMessageFrame(
+                {"type": "error_notice", "code": exc.code, "message": str(exc), "recoverable": True}
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+        # why: earcons are local, so a hands-free listener still hears that something is wrong
+        await self._play_earcon("blocker_searching")
+        await self._set_state("IDLE")
 
     async def _play_zoom1_steps(self, block):
         await self._set_state("EXPLAINING_BLOCK")
@@ -737,6 +762,8 @@ class BookNarrator(FrameProcessor):
             self._start_prose_loop()
         except asyncio.CancelledError:
             return
+        except VoiceUnavailable as exc:
+            await self._voice_failed(exc)
 
     async def _speak_once_and_resume(self, block, zoom_tag, text):
         self._cancel_task(self._choice_task)
@@ -752,6 +779,8 @@ class BookNarrator(FrameProcessor):
             self._start_prose_loop()
         except asyncio.CancelledError:
             return
+        except VoiceUnavailable as exc:
+            await self._voice_failed(exc)
 
     async def _soft_pause_prose(self):
         self._cancel_task(self._read_task)
@@ -1186,20 +1215,22 @@ class BookNarrator(FrameProcessor):
             target_book = msg.get("book_id") or self.book_id
             target_chapter = msg.get("chapter_idx", self.chapter_idx)
             target_block = msg.get("block_id")
-            self._cancel_task(self._read_task)
-            self._cancel_task(self._followup_task)
-            self._cancel_task(self._empty_resume_task)
-            self._cancel_task(self._choice_task)
-            self._cancel_task(self._block_task)
-            self._soft_paused = False
-            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
-            if target_book != self.book_id or target_chapter != self.chapter_idx or not self.blocks:
-                await self.start_reading(target_book, target_chapter, check_resume=False)
+            self._client_chose = True
+            async with self._load_lock:
                 self._cancel_task(self._read_task)
-            if target_block:
-                self.current_idx = self._find_block_index(target_block)
-            self.interrupted_block_id = self._current_block_id()
-            self._start_prose_loop()
+                self._cancel_task(self._followup_task)
+                self._cancel_task(self._empty_resume_task)
+                self._cancel_task(self._choice_task)
+                self._cancel_task(self._block_task)
+                self._soft_paused = False
+                await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+                if target_book != self.book_id or target_chapter != self.chapter_idx or not self.blocks:
+                    await self.start_reading(target_book, target_chapter, check_resume=False)
+                    self._cancel_task(self._read_task)
+                if target_block:
+                    self.current_idx = self._find_block_index(target_block)
+                self.interrupted_block_id = self._current_block_id()
+                self._start_prose_loop()
             return
 
         if msg_type == "start_recall":
@@ -1218,6 +1249,8 @@ class BookNarrator(FrameProcessor):
 
         if action == "pause":
             self._cancel_task(self._read_task)
+            self._cancel_task(self._choice_task)
+            self._cancel_task(self._block_task)
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             self._read_task = None
@@ -1239,7 +1272,8 @@ class BookNarrator(FrameProcessor):
             return
 
         if action == "interrupt":
-            if self.state == "NARRATING_PROSE" and not self._soft_paused:
+            speaking = self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE")
+            if speaking and not self._soft_paused:
                 await self._soft_pause_prose()
             self._cancel_task(self._empty_resume_task)
             self._empty_resume_task = None
@@ -1250,6 +1284,8 @@ class BookNarrator(FrameProcessor):
 
         if action == "repeat":
             self._cancel_task(self._read_task)
+            self._cancel_task(self._choice_task)
+            self._cancel_task(self._block_task)
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             self._soft_paused = False
@@ -1259,6 +1295,8 @@ class BookNarrator(FrameProcessor):
 
         if action == "skip":
             self._cancel_task(self._read_task)
+            self._cancel_task(self._choice_task)
+            self._cancel_task(self._block_task)
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             self._soft_paused = False

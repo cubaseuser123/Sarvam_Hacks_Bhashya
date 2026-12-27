@@ -3,3 +3,9 @@ uvicorn>=0.30
 pydantic>=2.7
 python-multipart>=0.0.9
 httpx>=0.27
+
+# voice agent (agent/)
+pipecat-ai[sarvam,webrtc]>=1.19,<2
+sarvamai>=0.1.28
+exa-py>=2.31
+python-dotenv>=1.0

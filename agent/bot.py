@@ -14,15 +14,18 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 from agent import get_adapter
+from agent.audio import DEFAULT_VOICE_PACK, resolve_voices
 from agent.narrator import BookNarrator
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-VOICE_B_SPEAKER = "shubh_enhi_companion"
+VOICE_B_SPEAKER = resolve_voices(DEFAULT_VOICE_PACK)[1]
 SYSTEM_PROMPT = (
     "You are Bhashya, a helpful reading companion. "
-    "Reply concisely in the same language the user speaks (English, Hindi, or Hinglish)."
+    "Reply concisely in the same language the user speaks (English, Hindi, or Hinglish). "
+    "When replying in Hindi or Hinglish, write Hindi words in Devanagari script "
+    "and English technical terms in Latin script."
 )
 
 

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
@@ -9,17 +10,31 @@ from pipecat.frames.frames import (
     LLMMessagesUpdateFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
+    ProposedUserStartedSpeakingFrame,
+    ProposedUserStoppedSpeakingFrame,
     STTUpdateSettingsFrame,
     TranscriptionFrame,
     TTSUpdateSettingsFrame,
     UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from sarvamai import AsyncSarvamAI
 
-from agent.audio import SAMPLE_RATE, chunk_pcm, synthesize_pcm
+from agent.audio import (
+    DEFAULT_VOICE_PACK,
+    PITCH_PRESETS,
+    SAMPLE_RATE,
+    VOICE_PACKS,
+    chunk_pcm,
+    resolve_pace,
+    resolve_pitch,
+    resolve_voices,
+    synthesize_pcm,
+)
+from agent.cache import DEFAULT_CACHE_DIR, prose_cache_path, read_cache, write_cache
 from agent.earcons import get_earcon_pcm
 
 logger = logging.getLogger(__name__)
@@ -142,17 +157,24 @@ def build_context_messages(
 
 
 class BookNarrator(FrameProcessor):
-    def __init__(self, adapter, api_key, context, followup_seconds=3.0):
+    def __init__(self, adapter, api_key, context, followup_seconds=3.0, cache_dir=DEFAULT_CACHE_DIR):
         super().__init__()
         self.adapter = adapter
         self.api_key = api_key
         self.context = context
         self.followup_seconds = followup_seconds
+        self.cache_dir = Path(cache_dir)
 
         self.book_id = "demo_doet"
         self.chapter_idx = 2
         self.state = "IDLE"
         self.mode = "normal"
+        self.voice_pack = DEFAULT_VOICE_PACK
+        self.voice_style = VOICE_PACKS[DEFAULT_VOICE_PACK]["default_style"]
+        self.voice_pitch = "normal"
+        self.pace = 1.0
+        self.cache_hits = 0
+        self.cache_misses = 0
         self.blocks = []
         self.book_title = ""
         self.chapter_title = ""
@@ -182,6 +204,17 @@ class BookNarrator(FrameProcessor):
         if pref_res.get("ok"):
             self.prefs = pref_res.get("preferences") or {}
             self.mode = self.prefs.get("mode", "normal")
+            self.pace = resolve_pace(self.prefs.get("pace", "normal"))
+            pack = self.prefs.get("voice_pack")
+            if pack in VOICE_PACKS:
+                self.voice_pack = pack
+                self.voice_style = VOICE_PACKS[pack]["default_style"]
+            style = self.prefs.get("voice_style")
+            if style in VOICE_PACKS[self.voice_pack]["styles"]:
+                self.voice_style = style
+            pitch = self.prefs.get("voice_pitch")
+            if pitch in PITCH_PRESETS:
+                self.voice_pitch = pitch
 
         book_meta = res.get("book") or {}
         chap_meta = res.get("chapter") or {}
@@ -208,6 +241,11 @@ class BookNarrator(FrameProcessor):
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
+        logger.info(
+            "Session Voice A cache summary: hits=%d misses=%d",
+            self.cache_hits,
+            self.cache_misses,
+        )
 
     def _cancel_task(self, task_obj):
         if task_obj and not task_obj.done():
@@ -251,6 +289,8 @@ class BookNarrator(FrameProcessor):
                 OutputAudioRawFrame(audio=chunk, sample_rate=SAMPLE_RATE, num_channels=1),
                 FrameDirection.DOWNSTREAM,
             )
+        # why: let earcon finish before next audio stream starts
+        await asyncio.sleep(len(pcm) / (SAMPLE_RATE * 2))
 
     def _start_prose_loop(self):
         self._cancel_task(self._read_task)
@@ -279,11 +319,44 @@ class BookNarrator(FrameProcessor):
                     FrameDirection.DOWNSTREAM,
                 )
 
-                pcm = await synthesize_pcm(
-                    self._client,
-                    block.get("raw_text") or "",
-                    language=block.get("language") or "en-IN",
+                # why: resolve voice, pace, and pitch per block so mid-chapter changes apply next sentence
+                voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
+                pitch_val = resolve_pitch(self.voice_pitch)
+                cache_path = prose_cache_path(
+                    self.cache_dir,
+                    self.book_id,
+                    self.chapter_idx,
+                    block["block_id"],
+                    voice_a,
+                    self.pace,
+                    pitch_val,
                 )
+                pcm = read_cache(cache_path)
+                if pcm is not None:
+                    self.cache_hits += 1
+                    logger.info(
+                        "Voice A cache hit %s (hits=%d misses=%d)",
+                        block["block_id"],
+                        self.cache_hits,
+                        self.cache_misses,
+                    )
+                else:
+                    self.cache_misses += 1
+                    pcm = await synthesize_pcm(
+                        self._client,
+                        block.get("raw_text") or "",
+                        language=block.get("language") or "en-IN",
+                        speaker=voice_a,
+                        pace=self.pace,
+                        pitch=pitch_val,
+                    )
+                    write_cache(cache_path, pcm)
+                    logger.info(
+                        "Voice A cache miss %s (hits=%d misses=%d)",
+                        block["block_id"],
+                        self.cache_hits,
+                        self.cache_misses,
+                    )
                 if pcm:
                     for chunk in chunk_pcm(pcm):
                         await self.push_frame(
@@ -310,9 +383,9 @@ class BookNarrator(FrameProcessor):
         self._read_task = None
         self.interrupted_block_id = self._current_block_id()
         self._soft_paused = True
-        await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
         self._cancel_task(self._empty_resume_task)
-        self._empty_resume_task = asyncio.create_task(self._auto_resume_if_silent())
+        self._empty_resume_task = None
+        await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
 
     async def _auto_resume_if_silent(self):
         try:
@@ -361,6 +434,56 @@ class BookNarrator(FrameProcessor):
                     await self.adapter.set_preference(self.book_id, "mode", mode, "book")
                 except Exception as exc:
                     logger.warning("set_preference mode failed: %s", exc)
+            return
+
+        if msg_type == "set_pace":
+            raw_pace = msg.get("pace")
+            self.pace = resolve_pace(raw_pace)
+            await self.push_frame(
+                TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
+                FrameDirection.DOWNSTREAM,
+            )
+            if isinstance(raw_pace, str) and raw_pace in ("slow", "normal", "fast"):
+                try:
+                    await self.adapter.set_preference(self.book_id, "pace", raw_pace, "book")
+                except Exception as exc:
+                    logger.warning("set_preference pace failed: %s", exc)
+            return
+
+        if msg_type == "set_voice":
+            pack = msg.get("pack")
+            style = msg.get("style")
+            pitch = msg.get("pitch")
+            if pack in VOICE_PACKS:
+                self.voice_pack = pack
+                if style not in VOICE_PACKS[pack]["styles"]:
+                    self.voice_style = VOICE_PACKS[pack]["default_style"]
+            if style in VOICE_PACKS[self.voice_pack]["styles"]:
+                self.voice_style = style
+            if pitch in PITCH_PRESETS:
+                self.voice_pitch = pitch
+            _, voice_b = resolve_voices(self.voice_pack, self.voice_style)
+            await self.push_frame(
+                TTSUpdateSettingsFrame(
+                    delta=SarvamTTSService.Settings(
+                        voice=voice_b,
+                        pitch=resolve_pitch(self.voice_pitch),
+                    )
+                ),
+                FrameDirection.DOWNSTREAM,
+            )
+            return
+
+        if msg_type == "set_pitch":
+            pitch = msg.get("pitch")
+            if pitch in PITCH_PRESETS:
+                self.voice_pitch = pitch
+                await self.push_frame(
+                    TTSUpdateSettingsFrame(
+                        delta=SarvamTTSService.Settings(pitch=resolve_pitch(pitch))
+                    ),
+                    FrameDirection.DOWNSTREAM,
+                )
             return
 
         if msg_type == "jump_to_block":
@@ -460,13 +583,23 @@ class BookNarrator(FrameProcessor):
             await self._handle_client_message(frame.message)
             return
 
-        if isinstance(frame, UserStartedSpeakingFrame):
+        if isinstance(frame, (ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             if self.state == "NARRATING_PROSE" and not self._soft_paused:
                 await self._soft_pause_prose()
                 return
             if self.state == "FOLLOWUP_WINDOW" or self._soft_paused:
+                return
+            await self.push_frame(frame, direction)
+            return
+
+        if isinstance(frame, (ProposedUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)):
+            if self._soft_paused:
+                self._cancel_task(self._empty_resume_task)
+                self._empty_resume_task = asyncio.create_task(self._auto_resume_if_silent())
+                return
+            if self.state == "FOLLOWUP_WINDOW":
                 return
             await self.push_frame(frame, direction)
             return
@@ -493,12 +626,16 @@ class BookNarrator(FrameProcessor):
                 return
 
             if self.state == "NARRATING_PROSE" or self._soft_paused:
+                was_soft_paused = self._soft_paused
                 self._cancel_task(self._read_task)
                 self._read_task = None
                 if not self.interrupted_block_id:
                     self.interrupted_block_id = self._current_block_id()
                 self._soft_paused = False
-                await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+                # why: avoid flushing enter_ai if prose was already interrupted on speech start
+                if not was_soft_paused:
+                    await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+                    await asyncio.sleep(0.05)
                 await self._play_earcon("enter_ai")
 
             await self._set_state("CONVERSING")

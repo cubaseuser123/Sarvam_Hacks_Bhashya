@@ -26,7 +26,7 @@ A build for others can carry the address: `flutter build apk --dart-define=SERVE
 - `lib/library/`, `lib/reader/`, `lib/memory/` screens
 
 ```sh
-flutter test
+flutter analyze
 flutter build apk --debug
 ```
 

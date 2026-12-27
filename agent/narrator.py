@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from pathlib import Path
 
 import httpx
@@ -82,6 +83,26 @@ STATE_TO_CLIENT = {
     "FOLLOWUP_WINDOW": "followup",
     "RECALL_CHECKIN": "recall",
 }
+
+
+QUIZ_ASK = (
+    "Ask the listener, in one short sentence, to say what this saved line means in their own words. "
+    "Do not ask for anything the line does not say, and do not explain it yourself."
+)
+
+# why: asking to hear the question again must not be graded as the answer
+# ponytail: a phrase list, so unusual wordings are still graded; classify with prism if that bites
+ASKS_AGAIN = re.compile(
+    r"^(what|sorry|huh|sorry what)$|\b(pardon|repeat|come again|once more|what was the question|"
+    r"(say|ask) (that |it |the question )?again|(didn't|did not) (hear|get|catch|understand)|"
+    r"phir se|dobara)\b|फिर से|दोबारा"
+)
+
+
+def asks_again(text):
+    cleaned = " ".join(re.sub(r"[.,!?।]", " ", text.lower().replace("’", "'")).split())
+    # A long reply that happens to use one of these words is an answer.
+    return len(cleaned.split()) <= 10 and bool(ASKS_AGAIN.search(cleaned))
 
 
 QUIZ_FEEDBACK = {
@@ -1122,10 +1143,7 @@ class BookNarrator(FrameProcessor):
             self.quiz = {"id": str(msg.get("id") or ""), "text": line}
             await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
             await self._set_state("RECALL_CHECKIN")
-            await self._quiz_turn(
-                "Ask the listener, in one short sentence, to say what this saved line means in their own words. "
-                "Do not ask for anything the line does not say, and do not explain it yourself."
-            )
+            await self._quiz_turn(QUIZ_ASK)
 
     async def _answer_quiz(self, answer):
         # why: graded before replying, so the spoken feedback cannot praise a wrong answer
@@ -1444,8 +1462,11 @@ class BookNarrator(FrameProcessor):
             if self.quiz:
                 # One answer per question; anything said after it is not graded again.
                 if text and not self.quiz.get("answered"):
-                    self.quiz["answered"] = True
-                    await self._answer_quiz(text)
+                    if asks_again(text):
+                        await self._quiz_turn(QUIZ_ASK)
+                    else:
+                        self.quiz["answered"] = True
+                        await self._answer_quiz(text)
                 return
 
             if not text:

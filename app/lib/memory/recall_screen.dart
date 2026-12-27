@@ -19,11 +19,8 @@ const _terracotta = Color(0xFF9E4630);
 /// Spoken quiz over saved lines: a question, then feedback. With a server the question is
 /// asked aloud and the answer is heard and graded; without one the screens are only shown.
 class RecallScreen extends StatefulWidget {
-  const RecallScreen({super.key, required this.store, this.session});
+  const RecallScreen({super.key, required this.store});
   final AppStore store;
-
-  /// Replaces the server session in tests.
-  final LiveSession? session;
 
   @override
   State<RecallScreen> createState() => _RecallScreenState();
@@ -52,8 +49,7 @@ class _RecallScreenState extends State<RecallScreen> {
   void initState() {
     super.initState();
     final server = widget.store.api;
-    final voice = _voice =
-        widget.session ?? (server == null ? null : LiveVoice(server, null, widget.store.prefs));
+    final voice = _voice = server == null ? null : LiveVoice(server, null, widget.store.prefs);
     if (voice == null) return;
     _sub = voice.events.listen(_onVoice);
     voice.applySettings(widget.store.prefs);

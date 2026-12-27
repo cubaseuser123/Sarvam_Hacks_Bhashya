@@ -1,0 +1,93 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'models.dart';
+
+/// Turns what was typed into a base address: "192.168.1.5:8000" becomes "http://192.168.1.5:8000".
+String serverAddress(String typed) {
+  var text = typed.trim();
+  if (text.isEmpty) return '';
+  if (!text.contains('://')) text = 'http://$text';
+  return text.replaceFirst(RegExp(r'/+$'), '');
+}
+
+/// The server's REST calls. Each throws when the server cannot be reached or says no.
+class Api {
+  const Api(this.base);
+  final String base;
+
+  static const _wait = Duration(seconds: 15);
+
+  Uri _uri(String path) => Uri.parse('$base/api$path');
+
+  Map<String, dynamic> _read(http.Response response) {
+    if (response.statusCode >= 300) {
+      throw http.ClientException('Server answered ${response.statusCode}', response.request?.url);
+    }
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> _get(String path) async => _read(await http.get(_uri(path)).timeout(_wait));
+
+  Future<Map<String, dynamic>> _send(String method, String path, Object body) async {
+    final request = http.Request(method, _uri(path))
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode(body);
+    return _read(await http.Response.fromStream(await request.send().timeout(_wait)));
+  }
+
+  Future<List<Book>> books() async => [
+    for (final card in (await _get('/books'))['items'] as List) Book.fromServer(card as Map<String, dynamic>),
+  ];
+
+  Future<ChapterText> chapter(String bookId, int index) async {
+    final id = Uri.encodeComponent(bookId);
+    final (detail, chapter) = await (_get('/books/$id'), _get('/books/$id/chapters/$index/blocks')).wait;
+    return ChapterText(
+      index: index,
+      title: (chapter['chapter'] as Map<String, dynamic>)['title'] as String,
+      blocks: [for (final b in chapter['blocks'] as List) Block.fromJson(b as Map<String, dynamic>)],
+      chapters: [
+        for (final c in (detail['chapters'] as List).cast<Map<String, dynamic>>())
+          (c['chapter_idx'] as int, c['title'] as String),
+      ],
+      lastBlockId: chapter['last_block_id'] as String?,
+    );
+  }
+
+  /// The server reads these when it opens a book, so they are sent before connecting.
+  Future<void> savePrefs(String bookId, Prefs p) async {
+    // One at a time: the server's database takes one writer.
+    for (final (key, value) in [
+      ('mode', p.mode.name),
+      ('pace', '${p.speed}'),
+      ('diagram_depth', p.depth.name),
+      ('explanation_language', p.language),
+      ('voice_pack', p.voicePack),
+      ('voice_style', p.voiceStyle),
+      ('voice_pitch', p.voicePitch),
+    ]) {
+      await _send('PUT', '/books/${Uri.encodeComponent(bookId)}/preferences', {
+        'key': key,
+        'value': value,
+        'scope': p.saveAlways ? 'always' : 'book',
+      });
+    }
+  }
+
+  /// WebRTC signalling: our offer goes up, the server's answer comes back.
+  Future<Map<String, dynamic>> offer(String sdp, String type) =>
+      _send('POST', '/offer', {'sdp': sdp, 'type': type});
+
+  Future<void> upload(String path, String name) async {
+    final request = http.MultipartRequest('POST', _uri('/books/upload'))
+      ..files.add(await http.MultipartFile.fromPath('file', path, filename: name));
+    _read(await http.Response.fromStream(await request.send().timeout(const Duration(minutes: 2))));
+  }
+
+  Future<void> addLink(String url) => _send('POST', '/books/from-url', {'url': url});
+
+  Future<void> remove(String bookId) async =>
+      _read(await http.delete(_uri('/books/${Uri.encodeComponent(bookId)}')).timeout(_wait));
+}

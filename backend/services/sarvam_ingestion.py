@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import hashlib
 from html.parser import HTMLParser
+import io
 import json
 import logging
 import os
@@ -10,6 +12,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 import httpx
+from PIL import Image
 from sarvamai import AsyncSarvamAI
 
 from backend import db
@@ -62,6 +65,15 @@ _WEB_PAYWALL_PHRASES = (
     "already a subscriber? sign in",
 )
 
+SYSTEMONE_URL = "https://api.sarvam.ai/v2/systemone"
+DIAGRAM_RELEVANCE_THRESHOLD = 0.60
+IMAGE_KIND_CRITERIA = {
+    "diagram": "technical diagram, architecture, flowchart, chart, graph, cycle, or labeled figure worth explaining aloud",
+    "unreadable_diagram": "a genuine technical diagram or chart whose text labels are too blurry or small to read",
+    "logo_or_icon": "publisher logo, brand badge, bullet icon, QR code, or watermark",
+    "decorative": "decorative art, stock photo, author portrait, divider, or book cover graphic",
+}
+
 
 def _vision_language(lang):
     code = str(lang or "").strip()
@@ -112,29 +124,90 @@ def split_sentences(text):
     return sentences
 
 
-def extract_md_images(md_text, book_id, assets_dir=UPLOAD_ASSETS_DIR):
+def image_dimensions(image_bytes):
+    if not image_bytes:
+        return (0, 0)
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            return img.size
+    except Exception:
+        return (0, 0)
+
+
+def passes_image_prefilter(bbox_norm=None, image_bytes=None, duplicate_count=1):
+    # why: logos/watermarks repeat across pages and divider bars have extreme aspect ratios
+    if duplicate_count >= 2:
+        return (False, "duplicate_across_pages")
+
+    if isinstance(bbox_norm, (list, tuple)) and len(bbox_norm) == 4:
+        w = abs(float(bbox_norm[2]) - float(bbox_norm[0]))
+        h = abs(float(bbox_norm[3]) - float(bbox_norm[1]))
+        if w > 0 and h > 0:
+            if w * h < 0.015:
+                return (False, "tiny_bbox")
+            if (w / h > 12.0) or (h / w > 12.0):
+                return (False, "thin_divider")
+
+    width, height = image_dimensions(image_bytes)
+    if width > 0 and height > 0:
+        if width < 80 or height < 80:
+            return (False, "tiny_image")
+        if (width / height > 12.0) or (height / width > 12.0):
+            return (False, "thin_image")
+
+    return (True, "ok")
+
+
+def extract_md_image_records(md_text):
     pattern = re.compile(r"!\[[^\]]*\]\(data:image/([a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)\)")
     matches = pattern.findall(md_text or "")
-    if not matches:
+    records = []
+    for fmt, b64_data in matches:
+        raw_fmt = fmt.lower().split("+")[0]
+        ext = raw_fmt.replace("jpeg", "jpg")
+        if ext not in ("png", "jpg", "webp", "gif"):
+            ext = "png"
+        mime = "image/jpeg" if ext == "jpg" else "image/" + ext
+        clean_b64 = re.sub(r"\s+", "", b64_data)
+        try:
+            raw_bytes = base64.b64decode(clean_b64)
+        except Exception:
+            continue
+        records.append(
+            {
+                "bytes": raw_bytes,
+                "ext": ext,
+                "mime": mime,
+                "data_uri": "data:" + mime + ";base64," + clean_b64,
+                "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            }
+        )
+    return records
+
+
+def extract_md_images(md_text, book_id, assets_dir=UPLOAD_ASSETS_DIR):
+    records = extract_md_image_records(md_text)
+    if not records:
         return []
 
     target_dir = Path(assets_dir) / book_id
     target_dir.mkdir(parents=True, exist_ok=True)
     urls = []
     idx = 1
-    for fmt, b64_data in matches:
-        ext = fmt.lower().replace("jpeg", "jpg").split("+")[0]
-        if ext not in ("png", "jpg", "webp", "gif"):
-            ext = "png"
-        try:
-            raw_bytes = base64.b64decode(re.sub(r"\s+", "", b64_data))
-        except Exception:
-            continue
-        filename = "fig_" + str(idx) + "." + ext
-        (target_dir / filename).write_bytes(raw_bytes)
+    for rec in records:
+        filename = "fig_" + str(idx) + "." + rec["ext"]
+        (target_dir / filename).write_bytes(rec["bytes"])
         urls.append("/assets/uploads/" + book_id + "/" + filename)
         idx += 1
     return urls
+
+
+def _save_image_record(rec, book_id, fig_idx, assets_dir=UPLOAD_ASSETS_DIR):
+    target_dir = Path(assets_dir) / book_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    filename = "fig_" + str(fig_idx) + "." + rec["ext"]
+    (target_dir / filename).write_bytes(rec["bytes"])
+    return "/assets/uploads/" + book_id + "/" + filename
 
 
 def _split_fenced_code_items(text):
@@ -215,7 +288,7 @@ def _parse_markdown_fallback(md_text, image_urls):
     return items
 
 
-def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
+def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_images=True):
     items = []
     pages_failed = 0
     page_count = 0
@@ -230,15 +303,17 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
             except Exception:
                 pages_failed = 0
 
-        image_urls = []
+        image_records = []
+        hash_counts = {}
         md_texts = []
         for name in sorted(names):
             if name.lower().endswith(".md"):
                 md_text = zf.read(name).decode("utf-8", errors="replace")
                 md_texts.append(md_text)
-                extracted = extract_md_images(md_text, book_id, assets_dir=assets_dir)
-                for u in extracted:
-                    image_urls.append(u)
+                for rec in extract_md_image_records(md_text):
+                    image_records.append(rec)
+                    digest = rec["sha256"]
+                    hash_counts[digest] = hash_counts.get(digest, 0) + 1
 
         page_entries = []
         for name in names:
@@ -254,6 +329,7 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
 
         page_entries.sort(key=lambda entry: (entry[0], entry[1]))
         img_cursor = 0
+        saved_fig_idx = 1
 
         if page_entries:
             for _, _, page_data in page_entries:
@@ -263,20 +339,39 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
                     tag = str(block.get("layout_tag") or "").strip().lower()
                     text = (block.get("text") or "").strip()
                     conf = float(block.get("confidence") if block.get("confidence") is not None else 1.0)
+                    bbox_norm = block.get("bbox_norm")
                     if tag in _FURNITURE_TAGS:
                         continue
                     if tag in _HEADING_TAGS:
                         if text:
                             items.append({"kind": "heading", "text": text})
                     elif tag in _DIAGRAM_TAGS:
-                        asset_url = image_urls[img_cursor] if img_cursor < len(image_urls) else None
+                        rec = image_records[img_cursor] if img_cursor < len(image_records) else None
                         img_cursor += 1
+                        raw_bytes = rec["bytes"] if rec else None
+                        dup_count = hash_counts.get(rec["sha256"], 1) if rec else 1
+                        ok, reason = passes_image_prefilter(
+                            bbox_norm=bbox_norm,
+                            image_bytes=raw_bytes,
+                            duplicate_count=dup_count,
+                        )
+                        if not ok:
+                            logger.info("Pre-filter skipped image (%s)", reason)
+                            continue
+                        asset_url = None
+                        if rec and save_images and book_id:
+                            asset_url = _save_image_record(rec, book_id, saved_fig_idx, assets_dir=assets_dir)
+                            saved_fig_idx += 1
                         items.append(
                             {
                                 "kind": "diagram",
                                 "vision_text": text,
                                 "asset_url": asset_url,
                                 "confidence": conf,
+                                "bbox_norm": bbox_norm,
+                                "image_bytes": raw_bytes,
+                                "image_ext": rec["ext"] if rec else "png",
+                                "image_data_uri": rec["data_uri"] if rec else None,
                             }
                         )
                     elif tag == "code":
@@ -301,8 +396,34 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
                                 for split_item in _split_fenced_code_items(text):
                                     items.append(split_item)
         else:
+            saved_urls = []
+            for rec in image_records:
+                ok, reason = passes_image_prefilter(
+                    image_bytes=rec["bytes"],
+                    duplicate_count=hash_counts.get(rec["sha256"], 1),
+                )
+                if not ok:
+                    saved_urls.append(None)
+                    continue
+                url = (
+                    _save_image_record(rec, book_id, saved_fig_idx, assets_dir=assets_dir)
+                    if save_images and book_id
+                    else None
+                )
+                if url:
+                    saved_fig_idx += 1
+                saved_urls.append((url, rec))
             for md_text in md_texts:
-                for parsed_item in _parse_markdown_fallback(md_text, image_urls):
+                for parsed_item in _parse_markdown_fallback(md_text, []):
+                    if parsed_item.get("kind") == "diagram":
+                        entry = saved_urls[img_cursor] if img_cursor < len(saved_urls) else None
+                        img_cursor += 1
+                        if entry is None:
+                            continue
+                        parsed_item["asset_url"] = entry[0]
+                        parsed_item["image_bytes"] = entry[1]["bytes"]
+                        parsed_item["image_ext"] = entry[1]["ext"]
+                        parsed_item["image_data_uri"] = entry[1]["data_uri"]
                     items.append(parsed_item)
 
     return {
@@ -554,7 +675,7 @@ class _HtmlBlockParser(HTMLParser):
             self.items.append({"kind": "paragraph", "text": cleaned})
 
 
-def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
+def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_images=True):
     items = []
     with zipfile.ZipFile(epub_path, "r") as zf:
         names = zf.namelist()
@@ -590,8 +711,8 @@ def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
                 if name.lower().endswith((".xhtml", ".html", ".htm")):
                     spine_paths.append(name)
 
-        img_idx = 1
-        target_dir = Path(assets_dir) / book_id
+        raw_items = []
+        hash_counts = {}
         for html_path in spine_paths:
             if html_path not in names:
                 continue
@@ -606,15 +727,35 @@ def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR):
                     src = item["img_src"].lstrip("/")
                     candidate = (html_dir + "/" + src).lstrip("/") if html_dir and src not in names else src
                     if candidate in names:
+                        raw_bytes = zf.read(candidate)
                         ext = Path(candidate).suffix.lstrip(".").lower() or "png"
-                        target_dir.mkdir(parents=True, exist_ok=True)
-                        fname = "fig_" + str(img_idx) + "." + ext
-                        (target_dir / fname).write_bytes(zf.read(candidate))
-                        item["asset_url"] = "/assets/uploads/" + book_id + "/" + fname
-                        img_idx += 1
-                    else:
-                        item["asset_url"] = None
-                items.append(item)
+                        if ext == "jpeg":
+                            ext = "jpg"
+                        mime = "image/jpeg" if ext == "jpg" else "image/" + ext
+                        digest = hashlib.sha256(raw_bytes).hexdigest()
+                        hash_counts[digest] = hash_counts.get(digest, 0) + 1
+                        item["image_bytes"] = raw_bytes
+                        item["image_ext"] = ext
+                        item["image_data_uri"] = "data:" + mime + ";base64," + base64.b64encode(raw_bytes).decode("ascii")
+                        item["_sha256"] = digest
+                raw_items.append(item)
+
+        img_idx = 1
+        for item in raw_items:
+            if item.get("kind") == "diagram":
+                raw_bytes = item.get("image_bytes")
+                dup_count = hash_counts.get(item.pop("_sha256", ""), 1) if raw_bytes else 1
+                ok, reason = passes_image_prefilter(image_bytes=raw_bytes, duplicate_count=dup_count)
+                if not ok:
+                    logger.info("Pre-filter skipped EPUB image (%s)", reason)
+                    continue
+                if raw_bytes and save_images and book_id:
+                    rec = {"bytes": raw_bytes, "ext": item.get("image_ext") or "png"}
+                    item["asset_url"] = _save_image_record(rec, book_id, img_idx, assets_dir=assets_dir)
+                    img_idx += 1
+                else:
+                    item["asset_url"] = None
+            items.append(item)
 
     return {"items": items, "pages_failed": 0, "page_count": len(spine_paths)}
 
@@ -640,12 +781,112 @@ def _is_chapter_heading(text):
     return bool(re.match(r"^(chapter|part)\s+\d+\b", (text or "").strip(), re.IGNORECASE))
 
 
-async def build_chapters_from_items(client, book_title, items):
+def parse_diagram_relevance(data, threshold=DIAGRAM_RELEVANCE_THRESHOLD):
+    answers = (data or {}).get("answers") or {}
+    exp_ans = answers.get("is_explanatory") or {}
+    is_explanatory = float(exp_ans.get("noul", 1.0))
+
+    kind_ans = answers.get("kind") or {}
+    kind = kind_ans.get("choice") or "diagram"
+    probs = kind_ans.get("probabilities") or {}
+    kind_prob = float(probs.get(kind, 0.0)) if kind else 0.0
+
+    if kind == "unreadable_diagram":
+        keep = True
+    elif kind in ("logo_or_icon", "decorative"):
+        keep = False
+    else:
+        keep = is_explanatory >= threshold
+
+    return {
+        "keep": keep,
+        "is_explanatory": is_explanatory,
+        "kind": kind,
+        "kind_prob": kind_prob,
+    }
+
+
+async def score_diagram_relevance(
+    api_key,
+    vision_text="",
+    image_data_uri=None,
+    bbox_norm=None,
+    caption_hint="",
+    http_client=None,
+    timeout=15.0,
+):
+    lines = ["Evaluate this image extracted from a technical book."]
+    if caption_hint:
+        lines.append("Nearby section/caption: " + str(caption_hint)[:200])
+    if isinstance(bbox_norm, (list, tuple)) and len(bbox_norm) == 4:
+        w = abs(float(bbox_norm[2]) - float(bbox_norm[0]))
+        h = abs(float(bbox_norm[3]) - float(bbox_norm[1]))
+        lines.append("Page area share: " + str(round(w * h * 100, 1)) + "%")
+    cleaned = (vision_text or "").strip()
+    if cleaned:
+        lines.append("OCR description: " + cleaned[:1500])
+
+    # why: use multimodal clef on actual image bytes when available, else text prism
+    payload = {
+        "model": "clef" if image_data_uri else "sarvam-prism",
+        "state": "\n".join(lines),
+        "questions": {
+            "is_explanatory": {
+                "type": "noul",
+                "instructions": (
+                    "Does this image teach technical or conceptual content (architecture diagram, "
+                    "flowchart, chart, graph, cycle, or labeled figure) rather than a publisher logo, "
+                    "icon, cover graphic, decorative art, or stock photo?"
+                ),
+            },
+            "kind": {
+                "type": "choice",
+                "instructions": "Classify what this image is.",
+                "criteria": IMAGE_KIND_CRITERIA,
+            },
+        },
+    }
+    if image_data_uri:
+        payload["images"] = [image_data_uri]
+
+    headers = {"api-subscription-key": api_key}
+    try:
+        if http_client is not None and not http_client.is_closed:
+            resp = await http_client.post(SYSTEMONE_URL, headers=headers, json=payload, timeout=timeout)
+        else:
+            async with httpx.AsyncClient(timeout=timeout) as temp_client:
+                resp = await temp_client.post(SYSTEMONE_URL, headers=headers, json=payload)
+        if resp.status_code != 200:
+            logger.warning("Diagram relevance check HTTP %s: %s", resp.status_code, resp.text[:200])
+            return {"keep": True, "is_explanatory": 1.0, "kind": "diagram", "kind_prob": 1.0}
+        return parse_diagram_relevance(resp.json())
+    except Exception as exc:
+        logger.warning("Diagram relevance check failed (failing open): %s", exc)
+        return {
+            "keep": True,
+            "is_explanatory": 1.0,
+            "kind": "diagram",
+            "kind_prob": 1.0,
+            "error": str(exc),
+        }
+
+
+async def build_chapters_from_items(
+    client,
+    book_title,
+    items,
+    api_key=None,
+    book_id=None,
+    assets_dir=UPLOAD_ASSETS_DIR,
+):
     chapters = []
     cur_idx = 1
     cur_title = book_title or "Chapter 1"
     cur_outline = []
     cur_blocks = []
+    last_heading = book_title or ""
+    fig_counter = 1
+    http_client = httpx.AsyncClient(timeout=15.0) if api_key else None
 
     def push_current_chapter():
         if cur_blocks:
@@ -658,70 +899,107 @@ async def build_chapters_from_items(client, book_title, items):
                 }
             )
 
-    for item in items:
-        kind = item.get("kind")
-        if kind == "heading":
-            text = (item.get("text") or "").strip()
-            if not text:
+    try:
+        for item in items:
+            kind = item.get("kind")
+            if kind == "heading":
+                text = (item.get("text") or "").strip()
+                if not text:
+                    continue
+                last_heading = text
+                if _is_chapter_heading(text) and cur_blocks:
+                    push_current_chapter()
+                    cur_idx += 1
+                    cur_title = text
+                    cur_outline = []
+                    cur_blocks = []
+                elif len(cur_blocks) == 0:
+                    cur_title = text
+                else:
+                    cur_outline.append(text)
+                cur_blocks.append({"type": "heading", "raw_text": text})
                 continue
-            if _is_chapter_heading(text) and cur_blocks:
-                push_current_chapter()
-                cur_idx += 1
-                cur_title = text
-                cur_outline = []
-                cur_blocks = []
-            elif len(cur_blocks) == 0:
-                cur_title = text
-            else:
-                cur_outline.append(text)
-            cur_blocks.append({"type": "heading", "raw_text": text})
-            continue
 
-        if kind == "paragraph":
-            for sent in split_sentences(item.get("text") or ""):
-                cur_blocks.append({"type": "prose_sentence", "raw_text": sent})
-            continue
-
-        if kind == "diagram":
-            vtext = (item.get("vision_text") or "").strip()
-            conf = float(item.get("confidence") if item.get("confidence") is not None else 1.0)
-            if client is not None:
-                spec = await build_diagram_spec(client, vtext, confidence=conf)
-            else:
-                spec = normalize_diagram_spec({}, fallback_text=vtext, low_confidence=conf < 0.35 or not vtext)
-            caption = split_sentences(vtext)[0] if vtext else "Figure from chapter"
-            cur_blocks.append(
-                {
-                    "type": "diagram",
-                    "raw_text": caption,
-                    "asset_url": item.get("asset_url"),
-                    "diagram_spec": spec,
-                }
-            )
-            continue
-
-        if kind == "code":
-            raw_code = (item.get("text") or "").strip()
-            if not raw_code:
+            if kind == "paragraph":
+                for sent in split_sentences(item.get("text") or ""):
+                    cur_blocks.append({"type": "prose_sentence", "raw_text": sent})
                 continue
-            lang_hint = item.get("language") or "text"
-            if client is not None:
-                spec = await build_code_spec(client, raw_code, lang_hint=lang_hint)
-            else:
-                spec = normalize_code_spec({}, raw_code, lang_hint=lang_hint)
-            cur_blocks.append(
-                {
-                    "type": "code",
-                    "raw_text": "Code listing (" + spec["language"] + ").",
-                    "code_spec": spec,
-                }
-            )
-            continue
 
-        if kind in ("citation", "table"):
-            text = (item.get("text") or "").strip()
-            if text:
-                cur_blocks.append({"type": kind, "raw_text": text})
+            if kind == "diagram":
+                vtext = (item.get("vision_text") or "").strip()
+                conf = float(item.get("confidence") if item.get("confidence") is not None else 1.0)
+                rel = {"keep": True, "kind": "diagram", "is_explanatory": 1.0}
+                if api_key and (vtext or item.get("image_data_uri")):
+                    rel = await score_diagram_relevance(
+                        api_key,
+                        vision_text=vtext,
+                        image_data_uri=item.get("image_data_uri"),
+                        bbox_norm=item.get("bbox_norm"),
+                        caption_hint=last_heading,
+                        http_client=http_client,
+                    )
+                    if not rel["keep"]:
+                        logger.info(
+                            "Filtered non-explanatory image kind=%s score=%.2f",
+                            rel["kind"],
+                            rel["is_explanatory"],
+                        )
+                        continue
+
+                asset_url = item.get("asset_url")
+                if not asset_url and item.get("image_bytes") and book_id:
+                    rec = {
+                        "bytes": item["image_bytes"],
+                        "ext": item.get("image_ext") or "png",
+                    }
+                    asset_url = _save_image_record(rec, book_id, fig_counter, assets_dir=assets_dir)
+                    fig_counter += 1
+
+                effective_conf = 0.0 if rel["kind"] == "unreadable_diagram" else conf
+                if client is not None:
+                    spec = await build_diagram_spec(client, vtext, confidence=effective_conf)
+                else:
+                    spec = normalize_diagram_spec(
+                        {},
+                        fallback_text=vtext,
+                        low_confidence=effective_conf < 0.35 or not vtext,
+                    )
+                caption = split_sentences(vtext)[0] if vtext else "Figure from chapter"
+                cur_blocks.append(
+                    {
+                        "type": "diagram",
+                        "raw_text": caption,
+                        "asset_url": asset_url,
+                        "diagram_spec": spec,
+                    }
+                )
+                continue
+
+            if kind == "code":
+                raw_code = (item.get("text") or "").strip()
+                if not raw_code:
+                    continue
+                lang_hint = item.get("language") or "text"
+                if client is not None:
+                    spec = await build_code_spec(client, raw_code, lang_hint=lang_hint)
+                else:
+                    spec = normalize_code_spec({}, raw_code, lang_hint=lang_hint)
+                cur_blocks.append(
+                    {
+                        "type": "code",
+                        "raw_text": "Code listing (" + spec["language"] + ").",
+                        "code_spec": spec,
+                    }
+                )
+                continue
+
+            if kind in ("citation", "table"):
+                text = (item.get("text") or "").strip()
+                if text:
+                    cur_blocks.append({"type": kind, "raw_text": text})
+    finally:
+        if http_client is not None and not http_client.is_closed:
+            await http_client.aclose()
 
     push_current_chapter()
     if not chapters:
@@ -787,13 +1065,25 @@ class SarvamIngestionService(IngestionService):
                 zip_path = Path(book["source_path"]).with_suffix(".vision.zip")
                 await job.download_output(str(zip_path))
                 self._set_prep_message(book_id, "Building chapters and diagrams...")
-                parsed = await asyncio.to_thread(parse_vision_zip, zip_path, book_id)
+                parsed = await asyncio.to_thread(parse_vision_zip, zip_path, book_id, save_images=False)
                 pages_failed = parsed.get("pages_failed", 0)
-                chapters = await build_chapters_from_items(client, book["title"], parsed["items"])
+                chapters = await build_chapters_from_items(
+                    client,
+                    book["title"],
+                    parsed["items"],
+                    api_key=api_key,
+                    book_id=book_id,
+                )
             elif source_type == SourceType.EPUB.value:
                 self._set_prep_message(book_id, "Parsing EPUB chapters...")
-                parsed = await asyncio.to_thread(parse_epub_file, Path(book["source_path"]), book_id)
-                chapters = await build_chapters_from_items(client, book["title"], parsed["items"])
+                parsed = await asyncio.to_thread(parse_epub_file, Path(book["source_path"]), book_id, save_images=False)
+                chapters = await build_chapters_from_items(
+                    client,
+                    book["title"],
+                    parsed["items"],
+                    api_key=api_key,
+                    book_id=book_id,
+                )
             else:
                 url = book["source_url"] or ""
                 if _looks_like_paywall(url):

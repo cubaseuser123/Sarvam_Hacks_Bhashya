@@ -41,6 +41,12 @@ class SqliteAdapter:
             logger.exception("SqliteAdapter call failed")
             return {"ok": False, "error": f"internal error: {exc}"}
 
+    async def get_chapters(self, book_id: str) -> dict:
+        def op(conn: sqlite3.Connection) -> dict:
+            return {"ok": True, "chapters": books.get_chapters(conn, book_id)}
+
+        return await self._call(op)
+
     async def get_chapter_blocks(self, book_id: str, chapter_idx: int) -> dict:
         def op(conn: sqlite3.Connection) -> dict:
             return {"ok": True, **books.get_chapter_blocks(conn, book_id, chapter_idx)}

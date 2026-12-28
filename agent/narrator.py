@@ -52,6 +52,16 @@ from agent.blocks import (
 )
 from agent.cache import DEFAULT_CACHE_DIR, prose_cache_path, read_cache, write_cache
 from agent.earcons import get_earcon_pcm
+from agent.navigation import (
+    extract_sections,
+    find_main_chapter,
+    find_main_section,
+    find_section_by_query,
+    format_section_outline,
+    is_front_matter_title,
+    is_readable_block,
+    parse_navigation_command,
+)
 from agent.prism import classify_utterance, grade_recall_answer
 from agent.recall import (
     build_recall_messages,
@@ -61,6 +71,15 @@ from agent.recall import (
     should_run_resume_checkin,
 )
 from agent.tools import emit_action_event
+from agent.translate import (
+    SUPPORTED_TTS_LANGUAGES,
+    asks_block_translation,
+    extract_requested_language,
+    language_display_name,
+    normalize_language_tag,
+    parse_language_switch_command,
+    tts_language_code,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,30 +94,21 @@ SYSTEM_PROMPT = (
     "Speak only the direct answer to the listener. "
     "When asked to translate, translate the meaning of only the current sentence or your last reply "
     "into natural words of the target language (never transliterate whole English sentences into Devanagari). "
+    "When asked to switch the book's reading language, call set_preference for explanation_language "
+    "and reply with only a brief one-sentence confirmation because narration continues in that language automatically. "
     "When explaining diagrams, follow the execution and data flow step by step, "
     "call out side dependencies, decision branches, and loops, and never describe "
     "pixel positions or guess unreadable labels. "
+    "Only explain a diagram if Diagram context is present for the current place in the book; "
+    "if no diagram is in context, say you do not see a diagram at this spot. "
     "Use your registered tools when appropriate: call save_passage when asked to save or bookmark, "
     "set_preference for pace/mode/diagram_depth/explanation_language changes, "
-    "navigate for continue/pause/restart/repeat/skip/jump (asked to stop or pause, call it and say nothing), "
+    "navigate for continue/pause/restart/repeat/previous_passage/next_passage/previous_section/skip_section/"
+    "jump_main_section/jump_section/jump_chapter (asked to stop or pause, call it and say nothing), "
     "diagram_action or code_action or read_citation for block actions, web_search only when asked for "
     "outside or up-to-date facts, and start_recall/record_recall_result during quizzes. "
     "If any tool returns ok=false, clearly tell the listener what failed."
 )
-
-SUPPORTED_TTS_LANGUAGES = {
-    "en-IN",
-    "hi-IN",
-    "mr-IN",
-    "ta-IN",
-    "te-IN",
-    "bn-IN",
-    "kn-IN",
-    "ml-IN",
-    "gu-IN",
-    "pa-IN",
-    "od-IN",
-}
 
 STATE_TO_CLIENT = {
     "IDLE": "paused",
@@ -160,57 +170,17 @@ def extract_keyterms(blocks, limit=50):
     return terms[:limit]
 
 
-def normalize_tts_language(lang):
-    if lang is None:
-        return "en-IN"
-    if hasattr(lang, "value"):
-        lang = lang.value
-    code = str(lang).strip()
-    if code in SUPPORTED_TTS_LANGUAGES:
-        return code
-    return "en-IN"
-
-
-LANGUAGE_NAMES = {"en-IN": "English", "hi-IN": "Hindi", "hi-Latn": "Hinglish"}
-_REQUESTED_LANGS = (
-    ("hinglish", "Hinglish", "hi-IN"),
-    ("hindi", "Hindi", "hi-IN"),
-    ("हिंदी", "Hindi", "hi-IN"),
-    ("हिन्दी", "Hindi", "hi-IN"),
-    ("marathi", "Marathi", "mr-IN"),
-    ("मराठी", "Marathi", "mr-IN"),
-    ("tamil", "Tamil", "ta-IN"),
-    ("தமிழ்", "Tamil", "ta-IN"),
-    ("telugu", "Telugu", "te-IN"),
-    ("తెలుగు", "Telugu", "te-IN"),
-    ("bengali", "Bengali", "bn-IN"),
-    ("bangla", "Bengali", "bn-IN"),
-    ("বাংলা", "Bengali", "bn-IN"),
-    ("kannada", "Kannada", "kn-IN"),
-    ("ಕನ್ನಡ", "Kannada", "kn-IN"),
-    ("malayalam", "Malayalam", "ml-IN"),
-    ("മലയാളം", "Malayalam", "ml-IN"),
-    ("gujarati", "Gujarati", "gu-IN"),
-    ("ગુજરાતી", "Gujarati", "gu-IN"),
-    ("punjabi", "Punjabi", "pa-IN"),
-    ("ਪੰਜਾਬੀ", "Punjabi", "pa-IN"),
-    ("odia", "Odia", "od-IN"),
-    ("oriya", "Odia", "od-IN"),
-    ("english", "English", "en-IN"),
-)
+normalize_tts_language = tts_language_code
 
 
 def reply_language(prefs, user_text=""):
     """The language set for explanations, or one named in the listener's request."""
-    low = (user_text or "").lower()
-    if low:
-        words = set(_words(low))
-        for token, name, tts_code in _REQUESTED_LANGS:
-            if token in words or (not token.isascii() and token in low):
-                return name, tts_code
+    req = extract_requested_language(user_text)
+    if req:
+        return language_display_name(req), tts_language_code(req)
 
     tag = (prefs or {}).get("explanation_language") or "en-IN"
-    return LANGUAGE_NAMES.get(tag, tag), normalize_tts_language("hi-IN" if tag == "hi-Latn" else tag)
+    return language_display_name(tag), tts_language_code(tag)
 
 
 # why: STT writes a stop many ways ("Stop, stop.", "please stop", "रुको"), and a missed one restarts the sentence
@@ -270,6 +240,9 @@ def build_context_system(
     ]
     if outline:
         lines.append("Outline: " + str(outline))
+    section_map = format_section_outline(blocks, current_idx)
+    if section_map:
+        lines.append(section_map)
     if prefs:
         lines.append("Mode: " + str(prefs.get("mode", "normal")))
 
@@ -350,6 +323,10 @@ class BookNarrator(FrameProcessor):
         self.voice_style = VOICE_PACKS[DEFAULT_VOICE_PACK]["default_style"]
         self.voice_pitch = "normal"
         self.pace = 1.0
+        self.book_language = "en-IN"
+        self.reading_language = "en-IN"
+        self._translation_cache = {}
+        self._advance_after_turn = False
         self.cache_hits = 0
         self.cache_misses = 0
         self.prism_calls = 0
@@ -397,6 +374,18 @@ class BookNarrator(FrameProcessor):
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
         self._http_client = httpx.AsyncClient(timeout=5.0)
 
+    async def prepare_spoken_text(self, text, source_lang="en-IN", target_lang=None):
+        from agent.translate import translate_for_speech
+
+        target = target_lang or self.reading_language or source_lang
+        return await translate_for_speech(
+            self._client,
+            text,
+            source_lang=source_lang,
+            target_lang=target,
+            cache=self._translation_cache,
+        )
+
     async def _load_prefs(self, book_id):
         pref_res = await self.adapter.get_preferences(book_id)
         if not pref_res.get("ok"):
@@ -405,6 +394,11 @@ class BookNarrator(FrameProcessor):
         self.mode = self.prefs.get("mode", "normal")
         self.diagram_depth = self.prefs.get("diagram_depth", "zoom0")
         self.pace = resolve_pace(self.prefs.get("pace", "normal"))
+        self.reading_language = (
+            normalize_language_tag(self.prefs.get("explanation_language"))
+            or self.book_language
+            or "en-IN"
+        )
         pack = self.prefs.get("voice_pack")
         if pack in VOICE_PACKS:
             self.voice_pack = pack
@@ -420,7 +414,10 @@ class BookNarrator(FrameProcessor):
         await self.push_frame(
             TTSUpdateSettingsFrame(
                 delta=SarvamTTSService.Settings(
-                    voice=voice_b, pitch=resolve_pitch(self.voice_pitch), pace=self.pace
+                    voice=voice_b,
+                    pitch=resolve_pitch(self.voice_pitch),
+                    pace=self.pace,
+                    language=tts_language_code(self.reading_language),
                 )
             ),
             FrameDirection.DOWNSTREAM,
@@ -441,6 +438,7 @@ class BookNarrator(FrameProcessor):
         self._prefetch_task = None
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(timeout=5.0)
+        changed_context = book_id != self.book_id or chapter_idx != self.chapter_idx
         self.book_id = book_id
         self.chapter_idx = chapter_idx
         res = await self.adapter.get_chapter_blocks(book_id, chapter_idx)
@@ -448,9 +446,10 @@ class BookNarrator(FrameProcessor):
             logger.warning("Failed to load chapter %s/%s: %s", book_id, chapter_idx, res.get("error"))
             return
 
+        book_meta = res.get("book") or {}
+        self.book_language = normalize_language_tag(book_meta.get("language")) or "en-IN"
         await self._load_prefs(book_id)
 
-        book_meta = res.get("book") or {}
         chap_meta = res.get("chapter") or {}
         self.book_title = book_meta.get("title") or ""
         self.chapter_title = chap_meta.get("title") or ""
@@ -458,6 +457,13 @@ class BookNarrator(FrameProcessor):
         self.blocks = res.get("blocks") or []
         self.current_idx = 0 if from_start else self._find_block_index(res.get("last_block_id"))
         self.interrupted_block_id = None
+        self.active_diagram_block = None
+        self.last_code_block = None
+        self.last_citation_block = None
+        self._choice_block = None
+        if changed_context:
+            self.qa_history = []
+        self._advance_after_turn = False
 
         keyterms = extract_keyterms(self.blocks)
         if keyterms:
@@ -544,6 +550,26 @@ class BookNarrator(FrameProcessor):
             cur = None
         if task_obj and not task_obj.done() and task_obj is not cur:
             task_obj.cancel()
+
+    def find_nearby_block(self, block_type, max_distance=2, allow_active_in_chapter=False):
+        total = len(self.blocks)
+        if total > 0:
+            center = min(max(self.current_idx, 0), total - 1)
+            for dist in range(0, max_distance + 1):
+                offsets = (0,) if dist == 0 else (-dist, dist)
+                for offset in offsets:
+                    pos = center + offset
+                    if 0 <= pos < total and self.blocks[pos].get("type") == block_type:
+                        return self.blocks[pos]
+
+        if allow_active_in_chapter:
+            candidate = self.active_diagram_block if block_type == "diagram" else self.last_code_block
+            if candidate:
+                cand_id = candidate.get("block_id")
+                for block in self.blocks:
+                    if block.get("block_id") == cand_id:
+                        return block
+        return None
 
     def _find_block_index(self, block_id):
         if not block_id:
@@ -762,9 +788,11 @@ class BookNarrator(FrameProcessor):
                     FrameDirection.DOWNSTREAM,
                 )
 
-                # why: resolve voice, pace, and pitch per block so mid-chapter changes apply next sentence
+                # why: resolve voice, pace, pitch, and reading language per block so mid-chapter changes apply next sentence
                 voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
                 pitch_val = resolve_pitch(self.voice_pitch)
+                source_lang = normalize_language_tag(block.get("language")) or self.book_language or "en-IN"
+                target_lang = self.reading_language or source_lang
                 cache_path = prose_cache_path(
                     self.cache_dir,
                     self.book_id,
@@ -773,30 +801,39 @@ class BookNarrator(FrameProcessor):
                     voice_a,
                     self.pace,
                     pitch_val,
+                    language=target_lang,
                 )
                 pcm = read_cache(cache_path)
                 if pcm is not None:
                     self.cache_hits += 1
                     logger.info(
-                        "Voice A cache hit %s (hits=%d misses=%d)",
+                        "Voice A cache hit %s [%s] (hits=%d misses=%d)",
                         block["block_id"],
+                        target_lang,
                         self.cache_hits,
                         self.cache_misses,
                     )
                 else:
                     self.cache_misses += 1
+                    spoken_text, tts_lang, translated_ok = await self.prepare_spoken_text(
+                        block.get("raw_text") or "",
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                    )
                     pcm = await synthesize_pcm(
                         self._client,
-                        block.get("raw_text") or "",
-                        language=block.get("language") or "en-IN",
+                        spoken_text,
+                        language=tts_lang,
                         speaker=voice_a,
                         pace=self.pace,
                         pitch=pitch_val,
                     )
-                    write_cache(cache_path, pcm)
+                    if translated_ok:
+                        write_cache(cache_path, pcm)
                     logger.info(
-                        "Voice A cache miss %s (hits=%d misses=%d)",
+                        "Voice A cache miss %s [%s] (hits=%d misses=%d)",
                         block["block_id"],
+                        target_lang,
                         self.cache_hits,
                         self.cache_misses,
                     )
@@ -927,7 +964,7 @@ class BookNarrator(FrameProcessor):
         except VoiceUnavailable as exc:
             await self._voice_failed(exc)
 
-    async def _speak_once_and_resume(self, block, zoom_tag, text):
+    async def _speak_once_and_resume(self, block, zoom_tag, text, translate=True):
         self._cancel_task(self._choice_task)
         self._cancel_task(self._read_task)
         self._choice_task = None
@@ -936,7 +973,7 @@ class BookNarrator(FrameProcessor):
         try:
             await self._set_state("EXPLAINING_BLOCK")
             await self._play_earcon("enter_ai")
-            await speak_cached_block_audio(self, block, zoom_tag, text)
+            await speak_cached_block_audio(self, block, zoom_tag, text, translate=translate)
             await self._play_earcon("exit_ai")
             self._start_prose_loop()
         except asyncio.CancelledError:
@@ -971,7 +1008,19 @@ class BookNarrator(FrameProcessor):
         self._soft_paused = False
 
         if self.interrupted_block_id:
-            self.current_idx = self._find_block_index(self.interrupted_block_id)
+            idx = self._find_block_index(self.interrupted_block_id)
+            if self._advance_after_turn:
+                # why: when Voice B already translated the current line, resume at the next block instead of repeating it in English
+                await self.adapter.update_session_cursor(
+                    self.book_id,
+                    self.chapter_idx,
+                    self.interrupted_block_id,
+                    "read",
+                )
+                self.current_idx = min(idx + 1, len(self.blocks))
+            else:
+                self.current_idx = idx
+        self._advance_after_turn = False
         if play_exit_earcon:
             await self._play_earcon("exit_ai")
         # why: keep timer task reference until after exit_ai so stop_all can cancel it
@@ -999,10 +1048,15 @@ class BookNarrator(FrameProcessor):
         try:
             voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
             pitch_val = resolve_pitch(self.voice_pitch)
+            target_lang = self.reading_language
             queued = 0
             for block in self.blocks[start_idx + 1 :]:
+                if self.reading_language != target_lang:
+                    return
                 if block.get("type") not in ("heading", "prose_sentence"):
                     continue
+                source_lang = normalize_language_tag(block.get("language")) or self.book_language or "en-IN"
+                cache_lang = target_lang or source_lang
                 cache_path = prose_cache_path(
                     self.cache_dir,
                     self.book_id,
@@ -1011,17 +1065,25 @@ class BookNarrator(FrameProcessor):
                     voice_a,
                     self.pace,
                     pitch_val,
+                    language=cache_lang,
                 )
                 if read_cache(cache_path) is None:
+                    spoken_text, tts_lang, translated_ok = await self.prepare_spoken_text(
+                        block.get("raw_text") or "",
+                        source_lang=source_lang,
+                        target_lang=cache_lang,
+                    )
+                    if self.reading_language != target_lang:
+                        return
                     pcm = await synthesize_pcm(
                         self._client,
-                        block.get("raw_text") or "",
-                        language=block.get("language") or "en-IN",
+                        spoken_text,
+                        language=tts_lang,
                         speaker=voice_a,
                         pace=self.pace,
                         pitch=pitch_val,
                     )
-                    if pcm:
+                    if pcm and translated_ok:
                         write_cache(cache_path, pcm)
                 queued += 1
                 if queued >= lookahead:
@@ -1055,12 +1117,11 @@ class BookNarrator(FrameProcessor):
             return True
 
         if action == "walkthrough_diagram":
-            if not self.active_diagram_block:
+            diag_block = self.find_nearby_block("diagram", max_distance=2, allow_active_in_chapter=True)
+            if not diag_block:
                 return False
             self._cancel_task(self._block_task)
-            self._block_task = asyncio.create_task(
-                self._run_walkthrough(self.active_diagram_block)
-            )
+            self._block_task = asyncio.create_task(self._run_walkthrough(diag_block))
             return True
 
         if action == "read_literal_code":
@@ -1072,6 +1133,7 @@ class BookNarrator(FrameProcessor):
                     self.last_code_block,
                     "code_literal",
                     format_code_speech(self.last_code_block, literal=True),
+                    translate=False,
                 )
             )
             return True
@@ -1128,6 +1190,65 @@ class BookNarrator(FrameProcessor):
 
         return False
 
+    async def switch_reading_language(self, target_lang, step_back=False, resume=True):
+        if target_lang == "__original__":
+            resolved = self.book_language or "en-IN"
+        else:
+            resolved = normalize_language_tag(target_lang)
+        if not resolved:
+            return False
+
+        was_speaking = self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE", "CONVERSING")
+        self._cancel_task(self._read_task)
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._block_task)
+        self._cancel_task(self._followup_task)
+        self._cancel_task(self._empty_resume_task)
+        self._cancel_task(self._prefetch_task)
+        self._read_task = None
+        self._choice_task = None
+        self._block_task = None
+        self._followup_task = None
+        self._empty_resume_task = None
+        self._prefetch_task = None
+        self._soft_paused = False
+        self._advance_after_turn = False
+
+        self.reading_language = resolved
+        self.prefs["explanation_language"] = resolved
+        try:
+            await self.adapter.set_preference(self.book_id, "explanation_language", resolved, "book")
+        except Exception as exc:
+            logger.warning("set_preference explanation_language failed: %s", exc)
+
+        if was_speaking:
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await asyncio.sleep(0.05)
+
+        await self.push_frame(
+            TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=tts_language_code(resolved))),
+            FrameDirection.DOWNSTREAM,
+        )
+        await self._play_earcon("listening_saved")
+        await emit_action_event(self, "", "Language: " + language_display_name(resolved), status="ok")
+
+        if resume and self.blocks:
+            if self.interrupted_block_id:
+                self.current_idx = self._find_block_index(self.interrupted_block_id)
+            if step_back and self.current_idx > 0:
+                idx = self.current_idx - 1
+                while idx > 0 and self.blocks[idx].get("type") not in (
+                    "heading",
+                    "prose_sentence",
+                    "diagram",
+                    "code",
+                ):
+                    idx -= 1
+                self.current_idx = idx
+            self.interrupted_block_id = self._current_block_id()
+            self._start_prose_loop()
+        return True
+
     async def cancel_web_search(self):
         if self._web_task and not self._web_task.done():
             self._web_cancelled = True
@@ -1135,14 +1256,186 @@ class BookNarrator(FrameProcessor):
             return True
         return False
 
-    async def skip_section(self):
+    def _cancel_playback_tasks(self):
         self._cancel_task(self._read_task)
-        self._cancel_task(self._followup_task)
-        self._cancel_task(self._empty_resume_task)
         self._cancel_task(self._choice_task)
         self._cancel_task(self._block_task)
+        self._cancel_task(self._followup_task)
+        self._cancel_task(self._empty_resume_task)
         self._read_task = None
+        self._choice_task = None
+        self._block_task = None
+        self._followup_task = None
+        self._empty_resume_task = None
         self._soft_paused = False
+        self._advance_after_turn = False
+
+    def _sync_nearby_blocks(self):
+        self.active_diagram_block = self.find_nearby_block("diagram", max_distance=1)
+        self.last_code_block = self.find_nearby_block("code", max_distance=1)
+
+    async def repeat_current(self, from_tool=False):
+        self._cancel_playback_tasks()
+        if not from_tool:
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+        if self.interrupted_block_id:
+            self.current_idx = self._find_block_index(self.interrupted_block_id)
+        self.interrupted_block_id = self._current_block_id()
+        self._sync_nearby_blocks()
+        self._start_prose_loop()
+
+    async def step_passage(self, delta, from_tool=False):
+        self._cancel_playback_tasks()
+        anchor_idx = (
+            self._find_block_index(self.interrupted_block_id)
+            if self.interrupted_block_id
+            else self.current_idx
+        )
+        cur_id = self._current_block_id() if anchor_idx == self.current_idx else self.interrupted_block_id
+        if delta > 0 and cur_id:
+            await self.adapter.update_session_cursor(
+                self.book_id,
+                self.chapter_idx,
+                cur_id,
+                "skipped",
+            )
+
+        if not self.blocks:
+            await self._set_state("IDLE")
+            return
+
+        step = -1 if delta < 0 else 1
+        pos = anchor_idx + step
+        while 0 <= pos < len(self.blocks) and not is_readable_block(self.blocks[pos]):
+            pos += step
+
+        if pos < 0:
+            pos = 0
+        if pos >= len(self.blocks):
+            self.current_idx = len(self.blocks)
+            self.interrupted_block_id = None
+            await self._set_state("IDLE")
+            return
+
+        self.current_idx = pos
+        self.interrupted_block_id = self._current_block_id()
+        self._sync_nearby_blocks()
+        await emit_action_event(
+            self,
+            "",
+            "Previous passage" if delta < 0 else "Next passage",
+            status="ok",
+        )
+        self._start_prose_loop()
+
+    async def previous_section(self, from_tool=False):
+        self._cancel_playback_tasks()
+        if not self.blocks:
+            await self._set_state("IDLE")
+            return
+
+        anchor_idx = (
+            self._find_block_index(self.interrupted_block_id)
+            if self.interrupted_block_id
+            else self.current_idx
+        )
+        sections = extract_sections(self.blocks)
+        cur_sec_idx = 0
+        for i in range(len(sections)):
+            if sections[i]["start_idx"] <= anchor_idx < sections[i]["end_idx"]:
+                cur_sec_idx = i
+                break
+        target_sec = sections[max(0, cur_sec_idx - 1)]
+        self.current_idx = target_sec["start_idx"]
+        self.interrupted_block_id = self._current_block_id()
+        self._sync_nearby_blocks()
+        await emit_action_event(self, "", "Section: " + target_sec["title"], status="ok")
+        self._start_prose_loop()
+
+    async def jump_to_main_section(self, from_tool=False):
+        self._cancel_playback_tasks()
+        if not self.blocks:
+            return {"ok": False, "error": "No book is loaded"}
+
+        anchor_idx = (
+            self._find_block_index(self.interrupted_block_id)
+            if self.interrupted_block_id
+            else self.current_idx
+        )
+        target = find_main_section(self.blocks, current_idx=anchor_idx)
+        in_front_chapter = is_front_matter_title(self.chapter_title)
+        if (target is None or in_front_chapter) and hasattr(self.adapter, "get_chapters"):
+            chap_res = await self.adapter.get_chapters(self.book_id)
+            if chap_res.get("ok"):
+                main_ch = find_main_chapter(chap_res.get("chapters") or [], self.chapter_idx)
+                if main_ch is not None and main_ch != self.chapter_idx:
+                    await self.jump_to_chapter(main_ch)
+                    nested = find_main_section(self.blocks, current_idx=0)
+                    if nested and nested["start_idx"] > 0:
+                        self._cancel_task(self._read_task)
+                        self.current_idx = nested["start_idx"]
+                        self.interrupted_block_id = self._current_block_id()
+                        self._sync_nearby_blocks()
+                        self._start_prose_loop()
+                    await emit_action_event(self, "", "Main section: " + self.chapter_title, status="ok")
+                    return {
+                        "ok": True,
+                        "action": "jump_main_section",
+                        "chapter_idx": self.chapter_idx,
+                        "section": self.chapter_title,
+                    }
+
+        if target is not None:
+            self.current_idx = target["start_idx"]
+            label = target["title"]
+        else:
+            self.current_idx = 0
+            label = self.chapter_title or "Main section"
+
+        self.interrupted_block_id = self._current_block_id()
+        self._sync_nearby_blocks()
+        await emit_action_event(self, "", "Main section: " + label, status="ok")
+        self._start_prose_loop()
+        return {
+            "ok": True,
+            "action": "jump_main_section",
+            "section": label,
+            "block_id": self.interrupted_block_id,
+        }
+
+    async def jump_to_section(self, query, from_tool=False):
+        sec = find_section_by_query(self.blocks, query)
+        if sec is not None:
+            self._cancel_playback_tasks()
+            self.current_idx = sec["start_idx"]
+            self.interrupted_block_id = self._current_block_id()
+            self._sync_nearby_blocks()
+            await emit_action_event(self, "", "Section: " + sec["title"], status="ok")
+            self._start_prose_loop()
+            return {"ok": True, "action": "jump_section", "section": sec["title"]}
+
+        if hasattr(self.adapter, "get_chapters"):
+            chap_res = await self.adapter.get_chapters(self.book_id)
+            if chap_res.get("ok"):
+                q_low = (query or "").strip().lower()
+                for ch in chap_res.get("chapters") or []:
+                    if q_low and q_low in (ch.get("title") or "").lower():
+                        await self.jump_to_chapter(ch["chapter_idx"])
+                        await emit_action_event(self, "", "Section: " + self.chapter_title, status="ok")
+                        return {"ok": True, "action": "jump_section", "section": self.chapter_title}
+
+        available = []
+        for s in extract_sections(self.blocks):
+            if s.get("title"):
+                available.append(s["title"])
+        return {
+            "ok": False,
+            "error": "No section matching '" + str(query) + "'",
+            "available_sections": available[:10],
+        }
+
+    async def skip_section(self):
+        self._cancel_playback_tasks()
 
         block_id = self._current_block_id()
         if block_id:
@@ -1163,6 +1456,7 @@ class BookNarrator(FrameProcessor):
 
         self.current_idx = next_idx
         self.interrupted_block_id = self._current_block_id()
+        self._sync_nearby_blocks()
         if self.current_idx < len(self.blocks):
             self._start_prose_loop()
         else:
@@ -1183,6 +1477,7 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._choice_task)
         self._cancel_task(self._block_task)
         self._soft_paused = False
+        self._advance_after_turn = False
         await self.start_reading(self.book_id, target_chapter, check_resume=False, from_start=True)
         return {"ok": True, "chapter_idx": target_chapter}
 
@@ -1477,12 +1772,16 @@ class BookNarrator(FrameProcessor):
                     logger.warning("set_preference voice_pitch failed: %s", exc)
             return
 
+        if msg_type == "set_language":
+            await self.switch_reading_language(msg.get("language"), resume=self.state != "IDLE")
+            return
+
         if msg_type == "diagram_action":
-            if msg.get("action") == "walkthrough" and self.active_diagram_block:
-                self._cancel_task(self._block_task)
-                self._block_task = asyncio.create_task(
-                    self._run_walkthrough(self.active_diagram_block)
-                )
+            if msg.get("action") == "walkthrough":
+                diag_block = self.find_nearby_block("diagram", max_distance=2, allow_active_in_chapter=True)
+                if diag_block:
+                    self._cancel_task(self._block_task)
+                    self._block_task = asyncio.create_task(self._run_walkthrough(diag_block))
             return
 
         if msg_type == "quiz":
@@ -1495,6 +1794,7 @@ class BookNarrator(FrameProcessor):
             target_block = msg.get("block_id")
             self._client_chose = True
             self.quiz = None
+            self._advance_after_turn = False
             async with self._load_lock:
                 self._cancel_task(self._read_task)
                 self._cancel_task(self._followup_task)
@@ -1508,6 +1808,8 @@ class BookNarrator(FrameProcessor):
                     self._cancel_task(self._read_task)
                 if target_block:
                     self.current_idx = self._find_block_index(target_block)
+                self.active_diagram_block = self.find_nearby_block("diagram", max_distance=1)
+                self.last_code_block = self.find_nearby_block("code", max_distance=1)
                 self.interrupted_block_id = self._current_block_id()
                 self._start_prose_loop()
             return
@@ -1569,6 +1871,7 @@ class BookNarrator(FrameProcessor):
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             self._soft_paused = False
+            self._advance_after_turn = False
             await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
             self._start_prose_loop()
             return
@@ -1714,6 +2017,27 @@ class BookNarrator(FrameProcessor):
                 await self.start_recall_session("on_demand", moment="on_demand")
                 return
 
+            lang_switch = parse_language_switch_command(text)
+            if lang_switch is not None:
+                target_lang, step_back = lang_switch
+                await self.switch_reading_language(target_lang, step_back=step_back, resume=True)
+                return
+
+            nav_cmd = parse_navigation_command(text)
+            if nav_cmd is not None:
+                nav_action, _ = nav_cmd
+                if nav_action == "previous_passage":
+                    await self.step_passage(-1)
+                elif nav_action == "next_passage":
+                    await self.step_passage(1)
+                elif nav_action == "previous_section":
+                    await self.previous_section()
+                elif nav_action == "skip_section":
+                    await self.skip_section()
+                elif nav_action == "jump_main_section":
+                    await self.jump_to_main_section()
+                return
+
             if cmd is not None:
                 if cmd == "continue" and self.state == "INVITING_CHOICE" and self._choice_block:
                     block = self._choice_block
@@ -1732,12 +2056,12 @@ class BookNarrator(FrameProcessor):
                 return
 
             block_cmd = parse_block_command(text)
-            if block_cmd == "walkthrough" and self.active_diagram_block:
-                self._cancel_task(self._block_task)
-                self._block_task = asyncio.create_task(
-                    self._run_walkthrough(self.active_diagram_block)
-                )
-                return
+            if block_cmd == "walkthrough":
+                diag_block = self.find_nearby_block("diagram", max_distance=2, allow_active_in_chapter=True)
+                if diag_block:
+                    self._cancel_task(self._block_task)
+                    self._block_task = asyncio.create_task(self._run_walkthrough(diag_block))
+                    return
             if block_cmd == "read_literal" and self.last_code_block:
                 self._cancel_task(self._block_task)
                 self._block_task = asyncio.create_task(
@@ -1745,6 +2069,7 @@ class BookNarrator(FrameProcessor):
                         self.last_code_block,
                         "code_literal",
                         format_code_speech(self.last_code_block, literal=True),
+                        translate=False,
                     )
                 )
                 return
@@ -1800,6 +2125,7 @@ class BookNarrator(FrameProcessor):
             lang_name, turn_lang = reply_language(self.prefs, text)
             self.last_user_question = text
             self.last_turn_language = turn_lang
+            self._advance_after_turn = asks_block_translation(text)
 
             await self.push_frame(
                 TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=turn_lang)),
@@ -1807,13 +2133,19 @@ class BookNarrator(FrameProcessor):
             )
 
             # why: pass book context via system_instruction so user role contains only pure speech
-            ctx_block = None
-            if 0 <= self.current_idx < len(self.blocks):
-                cur_b = self.blocks[self.current_idx]
-                if cur_b.get("type") in ("diagram", "code"):
-                    ctx_block = cur_b
-            if ctx_block is None:
-                ctx_block = self.active_diagram_block or self.last_code_block
+            cur_type = (
+                self.blocks[self.current_idx].get("type")
+                if 0 <= self.current_idx < len(self.blocks)
+                else None
+            )
+            if cur_type == "code":
+                ctx_block = self.find_nearby_block("code", max_distance=2) or self.find_nearby_block(
+                    "diagram", max_distance=2
+                )
+            else:
+                ctx_block = self.find_nearby_block("diagram", max_distance=2) or self.find_nearby_block(
+                    "code", max_distance=2
+                )
             extra_system = build_context_system(
                 self.book_title,
                 self.chapter_title,

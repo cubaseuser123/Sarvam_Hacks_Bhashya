@@ -19,6 +19,7 @@ from pipecat.services.sarvam.tts import SarvamTTSService
 
 from agent.audio import resolve_pace
 from agent.blocks import find_region_label, format_code_speech
+from agent.translate import language_display_name, normalize_language_tag, tts_language_code
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +168,13 @@ def build_tools_schema():
                         "type": "string",
                         "enum": ["pace", "mode", "diagram_depth", "explanation_language"],
                     },
-                    "value": {"type": "string"},
+                    "value": {
+                        "type": "string",
+                        "description": (
+                            "For explanation_language, use a tag or name such as en-IN, hi-IN, hi-Latn, "
+                            "mr-IN, ta-IN, te-IN, bn-IN, kn-IN, ml-IN, gu-IN, pa-IN, or od-IN."
+                        ),
+                    },
                     "scope": {"type": "string", "enum": ["book", "always"]},
                 },
                 required=["key", "value"],
@@ -175,16 +182,34 @@ def build_tools_schema():
             FunctionSchema(
                 name="navigate",
                 description=(
-                    "Move playback. pause: go quiet and listen, when asked to stop. restart: read again "
-                    "from the first line of this chapter, or of target_chapter (1 for the whole book). "
-                    "jump_chapter: start another chapter."
+                    "Move playback. pause: go quiet and listen. restart: read from start of chapter or "
+                    "target_chapter. previous_passage/next_passage: move back or forward one sentence or passage. "
+                    "previous_section/skip_section: move to previous or next heading section. "
+                    "jump_main_section: skip front matter, contents, or intro to main content. "
+                    "jump_section: jump to a named heading in section_query. jump_chapter: start another chapter."
                 ),
                 properties={
                     "action": {
                         "type": "string",
-                        "enum": ["continue", "pause", "restart", "repeat", "skip_section", "jump_chapter"],
+                        "enum": [
+                            "continue",
+                            "pause",
+                            "restart",
+                            "repeat",
+                            "previous_passage",
+                            "next_passage",
+                            "previous_section",
+                            "skip_section",
+                            "jump_main_section",
+                            "jump_section",
+                            "jump_chapter",
+                        ],
                     },
                     "target_chapter": {"type": "integer"},
+                    "section_query": {
+                        "type": "string",
+                        "description": "Heading or topic name for jump_section.",
+                    },
                 },
                 required=["action"],
             ),
@@ -254,39 +279,12 @@ def build_tools_schema():
     )
 
 
-def _normalize_language_tag(lang):
-    code = str(lang or "").strip()
-    if code in (
-        "en-IN",
-        "hi-IN",
-        "mr-IN",
-        "ta-IN",
-        "te-IN",
-        "bn-IN",
-        "kn-IN",
-        "ml-IN",
-        "gu-IN",
-        "pa-IN",
-        "od-IN",
-    ):
-        return code
-    return "en-IN"
-
-
 def _find_diagram_block(narrator):
-    if 0 <= narrator.current_idx < len(narrator.blocks):
-        cur = narrator.blocks[narrator.current_idx]
-        if cur.get("type") == "diagram":
-            return cur
-    return narrator.active_diagram_block
+    return narrator.find_nearby_block("diagram", max_distance=2, allow_active_in_chapter=True)
 
 
 def _find_code_block(narrator):
-    if 0 <= narrator.current_idx < len(narrator.blocks):
-        cur = narrator.blocks[narrator.current_idx]
-        if cur.get("type") == "code":
-            return cur
-    return narrator.last_code_block
+    return narrator.find_nearby_block("code", max_distance=2, allow_active_in_chapter=True)
 
 
 def _find_citation_block(narrator, block_id):
@@ -404,6 +402,14 @@ def register_voice_tools(llm, narrator):
         key = str(args.get("key") or "")
         value = str(args.get("value") or "")
         scope = str(args.get("scope") or "book")
+        if key == "explanation_language":
+            canonical = normalize_language_tag(value)
+            if canonical is None:
+                err = await fail_tool(narrator, "set_preference", "Unsupported language: " + value)
+                await params.result_callback(err)
+                return
+            value = canonical
+
         res = await narrator.adapter.set_preference(narrator.book_id, key, value, scope)
         if not res.get("ok"):
             err = await fail_tool(narrator, "set_preference", res.get("error") or "Failed to set preference")
@@ -423,9 +429,12 @@ def register_voice_tools(llm, narrator):
         elif key == "diagram_depth":
             narrator.diagram_depth = effective
         elif key == "explanation_language":
+            narrator.reading_language = effective
+            narrator._cancel_task(narrator._prefetch_task)
+            narrator._prefetch_task = None
             await narrator.push_frame(
                 TTSUpdateSettingsFrame(
-                    delta=SarvamTTSService.Settings(language=_normalize_language_tag(effective))
+                    delta=SarvamTTSService.Settings(language=tts_language_code(effective))
                 ),
                 FrameDirection.DOWNSTREAM,
             )
@@ -437,9 +446,14 @@ def register_voice_tools(llm, narrator):
             "Preference updated: " + key + "=" + str(effective),
             status="ok",
         )
-        await params.result_callback(
-            {"ok": True, "key": key, "value": value, "scope": scope, "effective": effective}
-        )
+        result_payload = {"ok": True, "key": key, "value": value, "scope": scope, "effective": effective}
+        if key == "explanation_language":
+            result_payload["language_name"] = language_display_name(effective)
+            result_payload["note"] = (
+                "Narration will continue in this language automatically; "
+                "do not read or translate upcoming book text yourself."
+            )
+        await params.result_callback(result_payload)
 
     async def handle_navigate(params):
         args = params.arguments or {}
@@ -457,13 +471,50 @@ def register_voice_tools(llm, narrator):
             return
 
         if action == "repeat":
-            await narrator._apply_transport_command("repeat")
+            await narrator.repeat_current(from_tool=True)
             await params.result_callback({"ok": True, "action": "repeat"}, properties=no_llm)
+            return
+
+        if action == "previous_passage":
+            await narrator.step_passage(-1, from_tool=True)
+            await params.result_callback({"ok": True, "action": "previous_passage"}, properties=no_llm)
+            return
+
+        if action == "next_passage":
+            await narrator.step_passage(1, from_tool=True)
+            await params.result_callback({"ok": True, "action": "next_passage"}, properties=no_llm)
+            return
+
+        if action == "previous_section":
+            await narrator.previous_section(from_tool=True)
+            await params.result_callback({"ok": True, "action": "previous_section"}, properties=no_llm)
             return
 
         if action == "skip_section":
             await narrator.skip_section()
             await params.result_callback({"ok": True, "action": "skip_section"}, properties=no_llm)
+            return
+
+        if action == "jump_main_section":
+            res = await narrator.jump_to_main_section(from_tool=True)
+            if not res.get("ok"):
+                err = await fail_tool(narrator, "navigate", res.get("error") or "No main section found")
+                await params.result_callback(err)
+                return
+            await params.result_callback(res, properties=no_llm)
+            return
+
+        if action == "jump_section":
+            query = str(args.get("section_query") or "").strip()
+            if not query:
+                err = await fail_tool(narrator, "navigate", "section_query is required")
+                await params.result_callback(err)
+                return
+            res = await narrator.jump_to_section(query, from_tool=True)
+            if not res.get("ok"):
+                await params.result_callback(res)
+                return
+            await params.result_callback(res, properties=no_llm)
             return
 
         if action in ("jump_chapter", "restart"):
@@ -571,6 +622,7 @@ def register_voice_tools(llm, narrator):
                     block,
                     "code_literal",
                     format_code_speech(block, literal=True),
+                    translate=False,
                 )
             )
             await params.result_callback({"ok": True, "action": "read_literal"}, properties=no_llm)

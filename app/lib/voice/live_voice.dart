@@ -223,7 +223,8 @@ class LiveVoice implements LiveSession {
       await peer.setRemoteDescription(
         RTCSessionDescription(answer['sdp'] as String, answer['type'] as String),
       );
-      await Helper.setSpeakerphoneOn(true);
+      // Despite the name, this uses any headset, wired too, and the loudspeaker only without one.
+      await Helper.setSpeakerphoneOnButPreferBluetooth();
       unawaited(_meter(peer));
       await open.future.timeout(const Duration(seconds: 8));
       return !_closed;

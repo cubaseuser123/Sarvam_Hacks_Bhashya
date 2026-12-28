@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 import re
+from urllib.parse import urljoin
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -53,10 +54,50 @@ SUPPORTED_VISION_LANGS = {
 
 _ABBREVS = ("dr.", "mr.", "mrs.", "ms.", "prof.", "fig.", "eq.", "e.g.", "i.e.", "vs.", "etc.")
 _FURNITURE_TAGS = {"page_number", "footer", "running_header"}
-_HEADING_TAGS = {"title", "header", "section_header", "headline", "chapter_title"}
-_DIAGRAM_TAGS = {"image", "figure", "chart", "diagram", "picture"}
+_HEADING_TAGS = {
+    "title",
+    "header",
+    "section_header",
+    "headline",
+    "chapter_title",
+    "section-title",
+    "sub-header",
+    "subheading",
+    "chapter-title",
+}
+_DIAGRAM_TAGS = {
+    "image",
+    "figure",
+    "chart",
+    "diagram",
+    "picture",
+    "graphic",
+    "drawing",
+    "illustration",
+    "flowchart",
+    "plot",
+    "graph",
+}
+_CAPTION_TAGS = {"image-caption", "figure-caption", "caption"}
 _CITATION_TAGS = {"footnote", "reference", "citation", "bibliography"}
 _VALID_DIAGRAM_TYPES = {"pipeline", "layered_arch", "chart", "cycle", "matrix", "other"}
+_DIAGRAM_TYPE_ALIASES = {
+    "flowchart": "pipeline",
+    "workflow": "pipeline",
+    "sequence": "pipeline",
+    "architecture": "layered_arch",
+    "system_architecture": "layered_arch",
+    "network": "layered_arch",
+    "graph": "chart",
+    "plot": "chart",
+    "bar_chart": "chart",
+    "line_chart": "chart",
+    "loop": "cycle",
+    "table": "matrix",
+}
+
+VISION_CHAT_URL = "https://api.sarvam.ai/v2/chat/completions"
+VISION_CHAT_MODELS = ("glm5.3-flash", "gemma4")
 
 _WEB_PAYWALL_PHRASES = (
     "subscribe to continue reading",
@@ -158,11 +199,44 @@ def passes_image_prefilter(bbox_norm=None, image_bytes=None, duplicate_count=1):
     return (True, "ok")
 
 
+def prepare_vision_data_uri(image_bytes, fallback_uri=None, max_side=1600):
+    if not image_bytes:
+        return fallback_uri
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            # why: composite transparent PNG/WebP diagrams onto white so black strokes do not vanish
+            if img.mode in ("RGBA", "LA") or "transparency" in img.info:
+                rgba = img.convert("RGBA")
+                canvas = Image.new("RGB", rgba.size, "white")
+                canvas.paste(rgba, mask=rgba.split()[3])
+                rgb = canvas
+            elif img.mode != "RGB":
+                rgb = img.convert("RGB")
+            else:
+                rgb = img.copy()
+
+            width, height = rgb.size
+            if max(width, height) > max_side:
+                scale = max_side / float(max(width, height))
+                new_size = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
+                rgb = rgb.resize(new_size, Image.Resampling.LANCZOS)
+
+            buf = io.BytesIO()
+            rgb.save(buf, "JPEG", quality=88)
+            encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+            return "data:image/jpeg;base64," + encoded
+    except Exception:
+        return fallback_uri
+
+
 def extract_md_image_records(md_text):
-    pattern = re.compile(r"!\[[^\]]*\]\(data:image/([a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)\)")
-    matches = pattern.findall(md_text or "")
+    pattern = re.compile(r"!\[([^\]]*)\]\(data:image/([a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)\)")
+    source = md_text or ""
     records = []
-    for fmt, b64_data in matches:
+    for match in pattern.finditer(source):
+        alt = (match.group(1) or "").strip().lower()
+        fmt = match.group(2)
+        b64_data = match.group(3)
         raw_fmt = fmt.lower().split("+")[0]
         ext = raw_fmt.replace("jpeg", "jpg")
         if ext not in ("png", "jpg", "webp", "gif"):
@@ -173,13 +247,22 @@ def extract_md_image_records(md_text):
             raw_bytes = base64.b64decode(clean_b64)
         except Exception:
             continue
+
+        tail = source[match.end() : match.end() + 450]
+        next_img = tail.find("![")
+        if next_img >= 0:
+            tail = tail[:next_img]
+        clean_tail = re.sub(r"[*_#`]+", "", tail)
+        clean_tail = re.sub(r"\s+", " ", clean_tail).strip().lower()
         records.append(
             {
+                "alt": alt,
                 "bytes": raw_bytes,
                 "ext": ext,
                 "mime": mime,
                 "data_uri": "data:" + mime + ";base64," + clean_b64,
                 "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "following_text": clean_tail,
             }
         )
     return records
@@ -288,6 +371,78 @@ def _parse_markdown_fallback(md_text, image_urls):
     return items
 
 
+def _natural_sort_key(name):
+    parts = re.split(r"(\d+)", str(name))
+    key = []
+    for part in parts:
+        if part.isdigit():
+            key.append((0, int(part)))
+        else:
+            key.append((1, part.lower()))
+    return key
+
+
+def _page_sort_key(entry):
+    return (entry[0], entry[1])
+
+
+def _block_order_key(block):
+    return int(block.get("reading_order") or 0)
+
+
+def _overlap_score(a, b):
+    wa = set(re.findall(r"[a-z0-9]+", (a or "").lower()))
+    wb = set(re.findall(r"[a-z0-9]+", (b or "").lower()))
+    if not wa or not wb:
+        return 0.0
+    common = len(wa & wb)
+    union = len(wa | wb)
+    return common / float(union) if union else 0.0
+
+
+def _pick_image_record(image_records, used_indices, cursor, block_text, block_tag):
+    cleaned_block = re.sub(r"[*_#`]+", "", (block_text or ""))
+    cleaned_block = re.sub(r"\s+", " ", cleaned_block).strip().lower()
+
+    # why: match diagram JSON block against unused markdown images by text overlap first so missing/extra images never cause a 1-off shift
+    if cleaned_block:
+        best_idx = None
+        best_score = 0.0
+        order = list(range(cursor, len(image_records))) + list(range(0, min(cursor, len(image_records))))
+        for idx in order:
+            if idx in used_indices:
+                continue
+            ftext = image_records[idx].get("following_text") or ""
+            if not ftext:
+                continue
+            if ftext.startswith(cleaned_block[:48]) or cleaned_block.startswith(ftext[:48]):
+                used_indices.add(idx)
+                return image_records[idx], max(cursor, idx + 1)
+            score = _overlap_score(cleaned_block[:250], ftext[:250])
+            if score >= 0.45 and score > best_score:
+                best_score = score
+                best_idx = idx
+        if best_idx is not None:
+            used_indices.add(best_idx)
+            return image_records[best_idx], max(cursor, best_idx + 1)
+
+    tag_l = (block_tag or "").lower()
+    for idx in range(cursor, len(image_records)):
+        if idx in used_indices:
+            continue
+        alt = image_records[idx].get("alt") or ""
+        if tag_l == "chart" and "chart" in alt:
+            used_indices.add(idx)
+            return image_records[idx], idx + 1
+
+    for idx in range(cursor, len(image_records)):
+        if idx not in used_indices:
+            used_indices.add(idx)
+            return image_records[idx], idx + 1
+
+    return None, cursor
+
+
 def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_images=True):
     items = []
     pages_failed = 0
@@ -306,7 +461,7 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
         image_records = []
         hash_counts = {}
         md_texts = []
-        for name in sorted(names):
+        for name in sorted(names, key=_natural_sort_key):
             if name.lower().endswith(".md"):
                 md_text = zf.read(name).decode("utf-8", errors="replace")
                 md_texts.append(md_text)
@@ -327,14 +482,16 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                     except Exception:
                         continue
 
-        page_entries.sort(key=lambda entry: (entry[0], entry[1]))
+        page_entries.sort(key=_page_sort_key)
         img_cursor = 0
+        used_img_indices = set()
         saved_fig_idx = 1
 
         if page_entries:
             for _, _, page_data in page_entries:
                 blocks = list(page_data.get("blocks") or [])
-                blocks.sort(key=lambda b: int(b.get("reading_order") or 0))
+                blocks.sort(key=_block_order_key)
+                pending_caption = ""
                 for block in blocks:
                     tag = str(block.get("layout_tag") or "").strip().lower()
                     text = (block.get("text") or "").strip()
@@ -342,12 +499,21 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                     bbox_norm = block.get("bbox_norm")
                     if tag in _FURNITURE_TAGS:
                         continue
-                    if tag in _HEADING_TAGS:
+                    if tag in _CAPTION_TAGS:
                         if text:
-                            items.append({"kind": "heading", "text": text})
-                    elif tag in _DIAGRAM_TAGS:
-                        rec = image_records[img_cursor] if img_cursor < len(image_records) else None
-                        img_cursor += 1
+                            if items and items[-1].get("kind") == "diagram" and not items[-1].get("caption_hint"):
+                                items[-1]["caption_hint"] = text
+                            else:
+                                pending_caption = text
+                        continue
+                    if tag in _DIAGRAM_TAGS:
+                        rec, img_cursor = _pick_image_record(
+                            image_records,
+                            used_img_indices,
+                            img_cursor,
+                            text,
+                            tag,
+                        )
                         raw_bytes = rec["bytes"] if rec else None
                         dup_count = hash_counts.get(rec["sha256"], 1) if rec else 1
                         ok, reason = passes_image_prefilter(
@@ -356,16 +522,20 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                             duplicate_count=dup_count,
                         )
                         if not ok:
+                            pending_caption = ""
                             logger.info("Pre-filter skipped image (%s)", reason)
                             continue
                         asset_url = None
                         if rec and save_images and book_id:
                             asset_url = _save_image_record(rec, book_id, saved_fig_idx, assets_dir=assets_dir)
                             saved_fig_idx += 1
+                        caption_hint = pending_caption
+                        pending_caption = ""
                         items.append(
                             {
                                 "kind": "diagram",
                                 "vision_text": text,
+                                "caption_hint": caption_hint,
                                 "asset_url": asset_url,
                                 "confidence": conf,
                                 "bbox_norm": bbox_norm,
@@ -374,6 +544,15 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                                 "image_data_uri": rec["data_uri"] if rec else None,
                             }
                         )
+                        continue
+
+                    if pending_caption:
+                        items.append({"kind": "paragraph", "text": pending_caption})
+                        pending_caption = ""
+
+                    if tag in _HEADING_TAGS:
+                        if text:
+                            items.append({"kind": "heading", "text": text})
                     elif tag == "code":
                         if text:
                             items.append({"kind": "code", "text": text, "language": "text"})
@@ -395,6 +574,8 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                             else:
                                 for split_item in _split_fenced_code_items(text):
                                     items.append(split_item)
+                if pending_caption:
+                    items.append({"kind": "paragraph", "text": pending_caption})
         else:
             saved_urls = []
             for rec in image_records:
@@ -413,11 +594,12 @@ def parse_vision_zip(zip_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
                 if url:
                     saved_fig_idx += 1
                 saved_urls.append((url, rec))
+            md_cursor = 0
             for md_text in md_texts:
                 for parsed_item in _parse_markdown_fallback(md_text, []):
                     if parsed_item.get("kind") == "diagram":
-                        entry = saved_urls[img_cursor] if img_cursor < len(saved_urls) else None
-                        img_cursor += 1
+                        entry = saved_urls[md_cursor] if md_cursor < len(saved_urls) else None
+                        md_cursor += 1
                         if entry is None:
                             continue
                         parsed_item["asset_url"] = entry[0]
@@ -445,6 +627,17 @@ def _strip_code_fences(raw_text):
     return cleaned
 
 
+def _extract_json_object(raw_text):
+    cleaned = _strip_code_fences(raw_text)
+    start = cleaned.find("{")
+    if start < 0:
+        raise ValueError("No JSON object found in model output")
+    obj, _ = json.JSONDecoder().raw_decode(cleaned, start)
+    if not isinstance(obj, dict):
+        raise ValueError("Parsed JSON value is not an object")
+    return obj
+
+
 def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
     data = raw if isinstance(raw, dict) else {}
     unreadable_notes = data.get("unreadable_notes")
@@ -462,6 +655,7 @@ def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
         status = "ready"
 
     dtype = str(data.get("diagram_type") or "other").strip().lower()
+    dtype = _DIAGRAM_TYPE_ALIASES.get(dtype, dtype)
     if dtype not in _VALID_DIAGRAM_TYPES:
         dtype = "other"
 
@@ -475,13 +669,16 @@ def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
 
     raw_regions = data.get("regions") or []
     regions = []
+    seen_regions = set()
     for idx in range(len(raw_regions)):
         reg = raw_regions[idx]
         if not isinstance(reg, dict):
             continue
         rid = str(reg.get("region_id") or ("r" + str(idx + 1))).strip() or ("r" + str(idx + 1))
         label = str(reg.get("label") or rid).strip() or rid
-        regions.append({"region_id": rid, "label": label, "bbox": None})
+        if rid not in seen_regions:
+            seen_regions.add(rid)
+            regions.append({"region_id": rid, "label": label, "bbox": None})
 
     raw_steps = data.get("zoom1_steps") or []
     zoom1_steps = []
@@ -492,8 +689,17 @@ def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
         text = str(st.get("text") or "").strip()
         if not text:
             continue
-        step_id = str(st.get("step_id") or ("s" + str(idx + 1))).strip() or ("s" + str(idx + 1))
+        raw_sid = st.get("step_id")
+        if raw_sid is None or str(raw_sid).strip() == "":
+            step_id = "s" + str(idx + 1)
+        elif str(raw_sid).strip().isdigit():
+            step_id = "s" + str(raw_sid).strip()
+        else:
+            step_id = str(raw_sid).strip()
         region_id = str(st.get("region_id") or ("r" + str(idx + 1))).strip() or ("r" + str(idx + 1))
+        if region_id not in seen_regions:
+            seen_regions.add(region_id)
+            regions.append({"region_id": region_id, "label": region_id.replace("_", " ").title(), "bbox": None})
         zoom1_steps.append(
             {
                 "step_id": step_id,
@@ -515,7 +721,9 @@ def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
                     "bbox": None,
                 }
             )
-            regions.append({"region_id": rid, "label": "Step " + str(idx + 1), "bbox": None})
+            if rid not in seen_regions:
+                seen_regions.add(rid)
+                regions.append({"region_id": rid, "label": "Step " + str(idx + 1), "bbox": None})
 
     spec_dict = {
         "status": status,
@@ -543,8 +751,83 @@ def normalize_code_spec(raw, raw_code, lang_hint="text"):
     return CodeSpec.model_validate(spec_dict).model_dump(mode="json")
 
 
-async def build_diagram_spec(client, vision_text, confidence=1.0):
+async def build_diagram_spec(
+    client,
+    vision_text,
+    confidence=1.0,
+    api_key=None,
+    image_data_uri=None,
+    image_bytes=None,
+    caption_hint="",
+    context_hint="",
+    http_client=None,
+):
     cleaned = (vision_text or "").strip()
+    vision_uri = prepare_vision_data_uri(image_bytes, fallback_uri=image_data_uri)
+
+    # why: Sarvam Vision ZIPs often omit diagram descriptions or emit tables for charts, so inspect the image directly
+    if api_key and vision_uri:
+        hint_lines = []
+        if context_hint:
+            hint_lines.append("Section heading: " + str(context_hint)[:200])
+        if caption_hint:
+            hint_lines.append("Caption: " + str(caption_hint)[:300])
+        if cleaned:
+            hint_lines.append("Supplemental OCR text: " + cleaned[:1200])
+        hints_block = ("\n\n" + "\n".join(hint_lines)) if hint_lines else ""
+
+        vision_prompt = (
+            "You are explaining a technical diagram to a listener who cannot see the page. "
+            "Inspect the image directly and return ONLY valid JSON matching DiagramSpec.\n"
+            "Rules:\n"
+            "1. zoom0_text: 2 plain spoken sentences stating what system or concept this diagram shows and its overall end-to-end flow. "
+            "Never mention pixel coordinates or spatial directions like top-left or box on the right.\n"
+            "2. zoom1_steps: 4 to 10 concise spoken steps ordered along the causal execution or data flow from start to end. "
+            "Use exact readable component labels and explicitly name side dependencies, decision branches (both outcomes), and feedback loops.\n"
+            "3. regions: every labeled node or component in the diagram ([{region_id, label}]).\n"
+            "4. diagram_type must be one of: pipeline, layered_arch, chart, cycle, matrix, other.\n"
+            "5. Set status to \"ready\" whenever the main components and flow are readable from the image. "
+            "ONLY set status to \"unavailable\" if the image itself is genuinely too blurry or corrupted to read labels; never guess illegible labels.\n"
+            "Return ONLY a JSON object with keys: status, diagram_type, zoom0_text, "
+            "zoom1_steps ([{step_id, text, region_id}]), regions ([{region_id, label}]), unreadable_notes."
+            + hints_block
+        )
+        headers = {"api-subscription-key": api_key}
+        owns_client = http_client is None or http_client.is_closed
+        active_client = httpx.AsyncClient(timeout=45.0) if owns_client else http_client
+        try:
+            for model in VISION_CHAT_MODELS:
+                try:
+                    resp = await active_client.post(
+                        VISION_CHAT_URL,
+                        headers=headers,
+                        json={
+                            "model": model,
+                            "max_tokens": 1800,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {"type": "text", "text": vision_prompt},
+                                        {"type": "image_url", "image_url": {"url": vision_uri}},
+                                    ],
+                                }
+                            ],
+                        },
+                        timeout=45.0,
+                    )
+                    if resp.status_code != 200:
+                        logger.warning("Vision chat %s HTTP %s: %s", model, resp.status_code, resp.text[:200])
+                        continue
+                    content = resp.json()["choices"][0]["message"].get("content") or ""
+                    parsed = _extract_json_object(content)
+                    return normalize_diagram_spec(parsed, fallback_text=cleaned or caption_hint)
+                except Exception as exc:
+                    logger.warning("Vision chat %s diagram parse failed: %s", model, exc)
+        finally:
+            if owns_client and not active_client.is_closed:
+                await active_client.aclose()
+
     if confidence < 0.35 or not cleaned:
         return normalize_diagram_spec(
             {
@@ -562,8 +845,8 @@ async def build_diagram_spec(client, vision_text, confidence=1.0):
         "or spatial directions like top-left or box on the right.\n"
         "2. Order zoom1_steps along the causal execution or data flow from input to output.\n"
         "3. Explicitly call out side dependencies, decision branches, and feedback loops.\n"
-        "4. If key labels are blurry or illegible in the description, set status to \"unavailable\" "
-        "and list what cannot be read in unreadable_notes. Never guess labels.\n"
+        "4. Set status to \"ready\" unless the description explicitly states key labels are illegible; "
+        "never guess unreadable labels.\n"
         "Return ONLY valid JSON with keys: status, diagram_type "
         "(pipeline|layered_arch|chart|cycle|matrix|other), zoom0_text, "
         "zoom1_steps ([{step_id, text, region_id}]), regions ([{region_id, label}]), unreadable_notes.\n\n"
@@ -573,11 +856,11 @@ async def build_diagram_spec(client, vision_text, confidence=1.0):
     try:
         resp = await client.chat.completions(
             model="sarvam-105b-conversations",
-            max_tokens=700,
+            max_tokens=1500,
             messages=[{"role": "user", "content": prompt}],
         )
         content = resp.choices[0].message.content
-        parsed = json.loads(_strip_code_fences(content))
+        parsed = _extract_json_object(content)
         return normalize_diagram_spec(parsed, fallback_text=cleaned)
     except Exception as exc:
         logger.warning("build_diagram_spec LLM fallback: %s", exc)
@@ -616,7 +899,7 @@ class _HtmlBlockParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag_l = tag.lower()
-        if tag_l in ("script", "style", "nav", "footer", "noscript"):
+        if tag_l in ("script", "style", "nav", "footer", "noscript", "aside"):
             self._skip_depth += 1
             return
         if self._skip_depth > 0:
@@ -639,7 +922,7 @@ class _HtmlBlockParser(HTMLParser):
 
     def handle_endtag(self, tag):
         tag_l = tag.lower()
-        if tag_l in ("script", "style", "nav", "footer", "noscript"):
+        if tag_l in ("script", "style", "nav", "footer", "noscript", "aside"):
             if self._skip_depth > 0:
                 self._skip_depth -= 1
             return
@@ -871,6 +1154,77 @@ async def score_diagram_relevance(
         }
 
 
+async def enrich_web_images(items, base_url, http_client, max_images=20):
+    downloaded = []
+    hash_counts = {}
+    fetched_count = 0
+
+    for item in items:
+        if item.get("kind") != "diagram":
+            downloaded.append(item)
+            continue
+
+        raw_src = (item.get("img_src") or "").strip()
+        if not raw_src:
+            continue
+        raw_bytes = item.get("image_bytes")
+        ext = item.get("image_ext") or "png"
+
+        if raw_bytes is None and raw_src.startswith("data:image/"):
+            match = re.match(r"^data:image/([a-zA-Z0-9+.-]+);base64,(.+)$", raw_src, re.DOTALL)
+            if match and "svg" not in match.group(1).lower():
+                ext = match.group(1).lower().split("+")[0].replace("jpeg", "jpg")
+                try:
+                    raw_bytes = base64.b64decode(re.sub(r"\s+", "", match.group(2)))
+                except Exception:
+                    raw_bytes = None
+        elif raw_bytes is None and fetched_count < max_images:
+            resolved = urljoin(base_url, raw_src)
+            if resolved.startswith(("http://", "https://")) and not resolved.lower().split("?")[0].endswith(".svg"):
+                fetched_count += 1
+                try:
+                    img_resp = await http_client.get(resolved, timeout=10.0)
+                    if img_resp.status_code == 200 and 0 < len(img_resp.content) <= 5_000_000:
+                        ctype = (img_resp.headers.get("content-type") or "").lower()
+                        if "image/" in ctype and "svg" not in ctype:
+                            raw_bytes = img_resp.content
+                            sub = ctype.split("/", 1)[1].split(";")[0].split("+")[0].strip()
+                            ext = "jpg" if sub == "jpeg" else (sub if sub in ("png", "jpg", "webp", "gif") else "png")
+                except Exception as exc:
+                    logger.debug("Web image download failed for %s: %s", resolved, exc)
+
+        if not raw_bytes:
+            continue
+        width, height = image_dimensions(raw_bytes)
+        if width == 0 or height == 0:
+            continue
+
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        hash_counts[digest] = hash_counts.get(digest, 0) + 1
+        item["image_bytes"] = raw_bytes
+        item["image_ext"] = ext
+        mime = "image/jpeg" if ext == "jpg" else "image/" + ext
+        item["image_data_uri"] = "data:" + mime + ";base64," + base64.b64encode(raw_bytes).decode("ascii")
+        item["_sha256"] = digest
+        downloaded.append(item)
+
+    filtered = []
+    for item in downloaded:
+        if item.get("kind") != "diagram":
+            filtered.append(item)
+            continue
+        digest = item.pop("_sha256", "")
+        ok, reason = passes_image_prefilter(
+            image_bytes=item.get("image_bytes"),
+            duplicate_count=hash_counts.get(digest, 1),
+        )
+        if not ok:
+            logger.info("Pre-filter skipped web image (%s)", reason)
+            continue
+        filtered.append(item)
+    return filtered
+
+
 async def build_chapters_from_items(
     client,
     book_title,
@@ -927,15 +1281,17 @@ async def build_chapters_from_items(
 
             if kind == "diagram":
                 vtext = (item.get("vision_text") or "").strip()
+                caption_hint = (item.get("caption_hint") or "").strip()
                 conf = float(item.get("confidence") if item.get("confidence") is not None else 1.0)
+                has_image = bool(item.get("image_data_uri") or item.get("image_bytes"))
                 rel = {"keep": True, "kind": "diagram", "is_explanatory": 1.0}
-                if api_key and (vtext or item.get("image_data_uri")):
+                if api_key and (vtext or has_image):
                     rel = await score_diagram_relevance(
                         api_key,
                         vision_text=vtext,
                         image_data_uri=item.get("image_data_uri"),
                         bbox_norm=item.get("bbox_norm"),
-                        caption_hint=last_heading,
+                        caption_hint=caption_hint or last_heading,
                         http_client=http_client,
                     )
                     if not rel["keep"]:
@@ -955,16 +1311,34 @@ async def build_chapters_from_items(
                     asset_url = _save_image_record(rec, book_id, fig_counter, assets_dir=assets_dir)
                     fig_counter += 1
 
-                effective_conf = 0.0 if rel["kind"] == "unreadable_diagram" else conf
-                if client is not None:
-                    spec = await build_diagram_spec(client, vtext, confidence=effective_conf)
+                # why: only force unavailable from clef when we lack raw image bytes for multimodal inspection
+                effective_conf = 0.0 if (rel["kind"] == "unreadable_diagram" and not has_image) else conf
+                if client is not None or (api_key and has_image):
+                    spec = await build_diagram_spec(
+                        client,
+                        vtext,
+                        confidence=effective_conf,
+                        api_key=api_key,
+                        image_data_uri=item.get("image_data_uri"),
+                        image_bytes=item.get("image_bytes"),
+                        caption_hint=caption_hint,
+                        context_hint=last_heading,
+                        http_client=http_client,
+                    )
                 else:
                     spec = normalize_diagram_spec(
                         {},
-                        fallback_text=vtext,
-                        low_confidence=effective_conf < 0.35 or not vtext,
+                        fallback_text=vtext or caption_hint,
+                        low_confidence=effective_conf < 0.35 or not (vtext or caption_hint),
                     )
-                caption = split_sentences(vtext)[0] if vtext else "Figure from chapter"
+                caption = caption_hint
+                if not caption:
+                    if spec.get("status") == "ready" and spec.get("zoom0_text"):
+                        caption = split_sentences(spec["zoom0_text"])[0]
+                    elif vtext:
+                        caption = split_sentences(vtext)[0]
+                    else:
+                        caption = "Figure from chapter"
                 cur_blocks.append(
                     {
                         "type": "diagram",
@@ -1095,11 +1469,19 @@ class SarvamIngestionService(IngestionService):
                         resp = await http_client.get(url)
                         resp.raise_for_status()
                         parsed = parse_web_html(resp.text, url, book["title"])
+                        if not parsed["is_paywall"]:
+                            parsed["items"] = await enrich_web_images(parsed["items"], url, http_client)
                     if parsed["is_paywall"]:
                         is_paywall = True
                         chapters = build_paywall_fixture(book)
                     else:
-                        chapters = await build_chapters_from_items(client, book["title"], parsed["items"])
+                        chapters = await build_chapters_from_items(
+                            client,
+                            book["title"],
+                            parsed["items"],
+                            api_key=api_key,
+                            book_id=book_id,
+                        )
 
             with db.connection() as conn:
                 for chapter in chapters:

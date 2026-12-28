@@ -20,7 +20,10 @@ INTENT_CRITERIA = {
     "slow_down": "read slower or decrease speed (e.g. slow down, dheere padho, thoda slow karo)",
     "needs_llm": (
         "a question about the book, asking for an explanation or analogy, "
-        "saving a passage, web search, recall quiz, or a multi-intent utterance combining two actions"
+        "language or translation requests, going back to a previous passage, "
+        "jumping to the main section or a named section, "
+        "saving a passage, web search, recall quiz, "
+        "or a multi-intent utterance combining two actions"
     ),
 }
 

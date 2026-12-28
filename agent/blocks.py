@@ -6,6 +6,7 @@ from pipecat.processors.frame_processor import FrameDirection
 
 from agent.audio import SAMPLE_RATE, chunk_pcm, resolve_pitch, resolve_voices, synthesize_pcm
 from agent.cache import read_cache, write_cache, zoom_cache_path
+from agent.translate import normalize_language_tag, tts_language_code
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +53,17 @@ def format_block_context(block):
     if btype == "diagram":
         spec = block.get("diagram_spec") or {}
         lines = []
+        caption = (block.get("raw_text") or "").strip()
+        zoom0 = (spec.get("zoom0_text") or "").strip()
+        if caption and caption != zoom0:
+            lines.append("Caption: " + caption)
         lines.append(
             "Diagram ("
             + str(spec.get("diagram_type") or "other")
             + ", status="
             + str(spec.get("status") or "ready")
             + "): "
-            + (spec.get("zoom0_text") or block.get("raw_text") or "")
+            + (zoom0 or caption)
         )
         regions = spec.get("regions") or []
         if regions:
@@ -100,12 +105,13 @@ def parse_block_command(text):
     return None
 
 
-async def speak_cached_block_audio(narrator, block, zoom_tag, text):
+async def speak_cached_block_audio(narrator, block, zoom_tag, text, translate=True):
     if not text or not text.strip():
         return
     _, voice_b = resolve_voices(narrator.voice_pack, narrator.voice_style)
     pitch_val = resolve_pitch(narrator.voice_pitch)
-    lang = block.get("language") or "en-IN"
+    source_lang = normalize_language_tag(block.get("language")) or "en-IN"
+    target_lang = (narrator.reading_language if translate else source_lang) or source_lang
     path = zoom_cache_path(
         narrator.cache_dir,
         narrator.book_id,
@@ -113,7 +119,7 @@ async def speak_cached_block_audio(narrator, block, zoom_tag, text):
         block["block_id"],
         zoom_tag,
         voice_b,
-        lang,
+        target_lang,
         pitch_val,
     )
     pcm = read_cache(path)
@@ -122,15 +128,21 @@ async def speak_cached_block_audio(narrator, block, zoom_tag, text):
         logger.info("Voice B cache hit %s [%s]", block["block_id"], zoom_tag)
     else:
         narrator.cache_misses += 1
+        spoken_text, tts_lang, translated_ok = await narrator.prepare_spoken_text(
+            text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+        )
         pcm = await synthesize_pcm(
             narrator._client,
-            text,
-            language=lang,
+            spoken_text,
+            language=tts_lang,
             speaker=voice_b,
             pace=narrator.pace,
             pitch=pitch_val,
         )
-        write_cache(path, pcm)
+        if translated_ok:
+            write_cache(path, pcm)
         logger.info("Voice B cache miss %s [%s]", block["block_id"], zoom_tag)
 
     if not pcm:

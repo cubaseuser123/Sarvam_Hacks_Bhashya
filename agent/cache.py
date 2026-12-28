@@ -13,10 +13,13 @@ def _safe(part):
     return text
 
 
-def prose_cache_path(cache_dir, book_id, chapter_idx, block_id, voice, pace, pitch=0.0):
+def prose_cache_path(cache_dir, book_id, chapter_idx, block_id, voice, pace, pitch=0.0, language="en-IN"):
+    lang_suffix = ""
+    if language and language != "en-IN":
+        lang_suffix = f"_{_safe(language)}"
     name = (
         f"{_safe(book_id)}_ch{chapter_idx}_{_safe(block_id)}"
-        f"_{_safe(voice)}_p{pace:.2f}_pt{pitch:.2f}.pcm"
+        f"_{_safe(voice)}_p{pace:.2f}_pt{pitch:.2f}{lang_suffix}.pcm"
     )
     return Path(cache_dir) / name
 

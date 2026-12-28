@@ -210,8 +210,17 @@ class ReaderController extends ChangeNotifier {
     }
   }
 
+  bool get muted => live?.muted ?? false;
+
+  void toggleMute() {
+    live?.muted = !muted;
+    notifyListeners();
+  }
+
   void listen() {
     if (link != null) return;
+    // Asking something means wanting to be heard.
+    live?.muted = false;
     if (live == null) {
       show(ReaderView.listen);
     } else {

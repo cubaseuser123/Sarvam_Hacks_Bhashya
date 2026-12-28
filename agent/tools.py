@@ -2,6 +2,8 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import os
+import re
+import time
 
 from exa_py import Exa
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
@@ -147,7 +149,10 @@ def build_tools_schema():
         standard_tools=[
             FunctionSchema(
                 name="save_passage",
-                description="Save the current book passage, diagram, or code with an optional spoken reason.",
+                description=(
+                    "Save for the listener: the answer you just gave, or else the current book passage, "
+                    "diagram, or code. Which one is worked out from what they asked."
+                ),
                 properties={
                     "block_id": {"type": "string", "description": "Optional block ID; defaults to active block."},
                     "spoken_reason": {"type": "string", "description": "Why the listener wants to remember this."},
@@ -169,11 +174,15 @@ def build_tools_schema():
             ),
             FunctionSchema(
                 name="navigate",
-                description="Move playback to continue, repeat, skip section, or jump chapter.",
+                description=(
+                    "Move playback. pause: go quiet and listen, when asked to stop. restart: read again "
+                    "from the first line of this chapter, or of target_chapter (1 for the whole book). "
+                    "jump_chapter: start another chapter."
+                ),
                 properties={
                     "action": {
                         "type": "string",
-                        "enum": ["continue", "repeat", "skip_section", "jump_chapter"],
+                        "enum": ["continue", "pause", "restart", "repeat", "skip_section", "jump_chapter"],
                     },
                     "target_chapter": {"type": "integer"},
                 },
@@ -321,6 +330,25 @@ def _advance_past_block(narrator, block):
             narrator.interrupted_block_id = None
 
 
+def answer_to_save(narrator):
+    """The companion's last answer when that is what was asked to be saved, else ""."""
+    asked = narrator.last_user_question.lower()
+    if not narrator.qa_history:
+        return ""
+    names_answer = re.search(r"\b(explain\w*|explanation|response|answer|you said)\b", asked)
+    names_book = re.search(r"\b(passage|line|sentence|paragraph|para|quote)\b", asked)
+    fresh = time.monotonic() - narrator.answered_at < 30
+    if names_answer or (fresh and not names_book):
+        return narrator.qa_history[-1][1]
+    return ""
+
+
+def card_text(answer):
+    """A spoken answer as it should sit on a Memory card: no markdown, no closing offer."""
+    plain = " ".join(re.sub(r"[*#`]+", "", answer).split())
+    return re.sub(r"\s*(Would you like|Do you want|Shall)\b[^.!?]*\?$", "", plain)
+
+
 def register_voice_tools(llm, narrator):
     async def handle_save_passage(params):
         args = params.arguments or {}
@@ -354,12 +382,21 @@ def register_voice_tools(llm, narrator):
             status="ok",
         )
         await narrator._play_earcon("listening_saved")
-        await narrator.send_memory("saved", narrator.block_words(block_id), spoken_reason or "You asked to save this.")
+        answer = card_text(answer_to_save(narrator))
+        narrator.saved_this_turn = True
+        await narrator.send_memory(
+            "saved", answer or narrator.block_words(block_id), spoken_reason or "You asked to save this."
+        )
         ev_id = ev.get("event_id") if isinstance(ev, dict) else ""
         ev_label = ev.get("label") if isinstance(ev, dict) else "Saved a passage"
         await emit_action_event(narrator, ev_id, ev_label or "Saved a passage", status="ok")
         await params.result_callback(
-            {"ok": True, "anchor_id": res.get("anchor_id"), "block_id": block_id}
+            {
+                "ok": True,
+                "anchor_id": res.get("anchor_id"),
+                "block_id": block_id,
+                "saved": "your last answer" if answer else "the book passage",
+            }
         )
 
     async def handle_set_preference(params):
@@ -414,6 +451,11 @@ def register_voice_tools(llm, narrator):
             await params.result_callback({"ok": True, "action": "continue"}, properties=no_llm)
             return
 
+        if action == "pause":
+            await narrator._apply_transport_command("interrupt")
+            await params.result_callback({"ok": True, "action": "pause"}, properties=no_llm)
+            return
+
         if action == "repeat":
             await narrator._apply_transport_command("repeat")
             await params.result_callback({"ok": True, "action": "repeat"}, properties=no_llm)
@@ -424,8 +466,10 @@ def register_voice_tools(llm, narrator):
             await params.result_callback({"ok": True, "action": "skip_section"}, properties=no_llm)
             return
 
-        if action == "jump_chapter":
+        if action in ("jump_chapter", "restart"):
             raw_target = args.get("target_chapter")
+            if raw_target is None and action == "restart":
+                raw_target = narrator.chapter_idx
             if raw_target is None:
                 err = await fail_tool(narrator, "navigate", "target_chapter is required")
                 await params.result_callback(err)
@@ -443,7 +487,7 @@ def register_voice_tools(llm, narrator):
                 await params.result_callback(err)
                 return
             await params.result_callback(
-                {"ok": True, "action": "jump_chapter", "chapter_idx": target_chapter},
+                {"ok": True, "action": action, "chapter_idx": target_chapter},
                 properties=no_llm,
             )
             return

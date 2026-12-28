@@ -33,6 +33,10 @@ abstract interface class LiveSession implements VoiceSession {
   /// Explain the current figure step by step.
   void walkThrough();
 
+  /// Whether the mic is held back, so background noise is not taken for a question.
+  bool get muted;
+  set muted(bool value);
+
   /// Called after a setting changes mid-book.
   void applySettings(Prefs prefs);
 

@@ -45,6 +45,12 @@ const retiredSamples = {
   'Figure 2.4 axis labels',
   'The Art of Thinking, pages 97 to 120',
   'Chapter 3 bibliography',
+  'Water boils at 100 degrees Celsius at sea level.',
+  'Plants make their food from sunlight, water and air.',
+  'The Earth takes one year to go around the Sun.',
+  'Sleep helps the brain keep what it learned that day.',
+  'Why is the sky blue?',
+  'A chart on page 3',
 };
 
 List<Book> sampleBooks() => [
@@ -59,20 +65,3 @@ List<Book> sampleBooks() => [
   Book(id: 'sleep', title: 'Why Sleep Sets Memory', detail: 'Web article', progress: .15, sample: true),
   Book(id: 'failure', title: 'Designing for Failure', detail: 'EPUB', progress: .81, sample: true),
 ];
-
-List<MemoryItem> sampleMemory() {
-  MemoryItem saved(String text, String note) =>
-      MemoryItem(kind: MemoryKind.saved, text: text, note: note, tag: '');
-  MemoryItem question(String text, String note, String tag) =>
-      MemoryItem(kind: MemoryKind.question, text: text, note: note, tag: tag);
-  MemoryItem missed(String text, String note, String tag) =>
-      MemoryItem(kind: MemoryKind.missed, text: text, note: note, tag: tag);
-  return [
-    saved('Water boils at 100 degrees Celsius at sea level.', 'simple science'),
-    saved('Plants make their food from sunlight, water and air.', 'how plants eat'),
-    saved('The Earth takes one year to go around the Sun.', 'why we count years'),
-    saved('Sleep helps the brain keep what it learned that day.', 'sleep before exams'),
-    question('Why is the sky blue?', 'The air scatters blue light more than other colours.', 'From book'),
-    missed('A chart on page 3', 'Too blurry to read, so nothing was guessed.', 'Unreadable'),
-  ];
-}

@@ -91,6 +91,23 @@ class LiveVoice implements LiveSession {
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
   MediaStream? _mic;
+  var _muted = false;
+
+  @override
+  bool get muted => _muted;
+
+  @override
+  set muted(bool value) {
+    _muted = value;
+    _applyMute();
+  }
+
+  void _applyMute() {
+    for (final track in _mic?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      track.enabled = !_muted;
+    }
+  }
+
   Phase? _phase;
   var _closed = false;
   var _down = false;
@@ -196,6 +213,7 @@ class LiveVoice implements LiveSession {
           return false;
         }
         _mic = mic;
+        _applyMute();
         for (final track in mic.getAudioTracks()) {
           await peer.addTrack(track, mic);
         }
@@ -223,7 +241,8 @@ class LiveVoice implements LiveSession {
       await peer.setRemoteDescription(
         RTCSessionDescription(answer['sdp'] as String, answer['type'] as String),
       );
-      await Helper.setSpeakerphoneOn(true);
+      // Despite the name, this uses any headset, wired too, and the loudspeaker only without one.
+      await Helper.setSpeakerphoneOnButPreferBluetooth();
       unawaited(_meter(peer));
       await open.future.timeout(const Duration(seconds: 8));
       return !_closed;

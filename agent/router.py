@@ -2,6 +2,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import HTMLResponse
+from pipecat.transports.smallwebrtc.connection import IceServer
 from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCPatchRequest,
     SmallWebRTCRequest,
@@ -11,7 +12,8 @@ from pipecat.transports.smallwebrtc.request_handler import (
 from agent.bot import run_bot
 
 router = APIRouter(tags=["voice"])
-webrtc_handler = SmallWebRTCRequestHandler()
+# why: a cloud server only knows its private address; STUN tells it the one phones can reach
+webrtc_handler = SmallWebRTCRequestHandler(ice_servers=[IceServer(urls="stun:stun.l.google.com:19302")])
 
 
 @router.get("/voice-test", response_class=HTMLResponse)

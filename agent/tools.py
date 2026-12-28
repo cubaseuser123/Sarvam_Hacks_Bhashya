@@ -17,7 +17,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.sarvam.tts import SarvamTTSService
 
-from agent.audio import resolve_pace
+from agent.audio import format_pace_label, normalize_pace_preference, resolve_pace, step_pace
 from agent.blocks import find_region_label, format_code_speech
 from agent.translate import language_display_name, normalize_language_tag, tts_language_code
 
@@ -171,7 +171,8 @@ def build_tools_schema():
                     "value": {
                         "type": "string",
                         "description": (
-                            "For explanation_language, use a tag or name such as en-IN, hi-IN, hi-Latn, "
+                            "For pace: 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, slow, normal, fast, slower, or faster. "
+                            "For explanation_language: en-IN, hi-IN, hi-Latn, "
                             "mr-IN, ta-IN, te-IN, bn-IN, kn-IN, ml-IN, gu-IN, pa-IN, or od-IN."
                         ),
                     },
@@ -402,7 +403,20 @@ def register_voice_tools(llm, narrator):
         key = str(args.get("key") or "")
         value = str(args.get("value") or "")
         scope = str(args.get("scope") or "book")
-        if key == "explanation_language":
+        if key == "pace":
+            low_val = value.strip().lower()
+            if low_val in ("faster", "speed_up", "speed up", "increase", "up"):
+                _, value = step_pace(narrator.pace, 1)
+            elif low_val in ("slower", "slow_down", "slow down", "decrease", "reduce", "lower", "down"):
+                _, value = step_pace(narrator.pace, -1)
+            else:
+                norm_pace = normalize_pace_preference(value)
+                if norm_pace is None:
+                    err = await fail_tool(narrator, "set_preference", "Unsupported pace: " + value)
+                    await params.result_callback(err)
+                    return
+                value = norm_pace[1]
+        elif key == "explanation_language":
             canonical = normalize_language_tag(value)
             if canonical is None:
                 err = await fail_tool(narrator, "set_preference", "Unsupported language: " + value)
@@ -420,6 +434,8 @@ def register_voice_tools(llm, narrator):
         narrator.prefs[key] = effective
         if key == "pace":
             narrator.pace = resolve_pace(effective)
+            narrator._cancel_task(narrator._prefetch_task)
+            narrator._prefetch_task = None
             await narrator.push_frame(
                 TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=narrator.pace)),
                 FrameDirection.DOWNSTREAM,
@@ -440,10 +456,15 @@ def register_voice_tools(llm, narrator):
             )
 
         await narrator._play_earcon("listening_saved")
+        event_label = (
+            "Pace: " + format_pace_label(narrator.pace)
+            if key == "pace"
+            else "Preference updated: " + key + "=" + str(effective)
+        )
         await emit_action_event(
             narrator,
             "",
-            "Preference updated: " + key + "=" + str(effective),
+            event_label,
             status="ok",
         )
         result_payload = {"ok": True, "key": key, "value": value, "scope": scope, "effective": effective}

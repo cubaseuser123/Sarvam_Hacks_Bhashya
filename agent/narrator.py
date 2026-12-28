@@ -37,9 +37,13 @@ from agent.audio import (
     VOICE_PACKS,
     VoiceUnavailable,
     chunk_pcm,
+    format_pace_label,
+    normalize_pace_preference,
+    parse_pace_command,
     resolve_pace,
     resolve_pitch,
     resolve_voices,
+    step_pace,
     synthesize_pcm,
 )
 from agent.blocks import (
@@ -1093,6 +1097,29 @@ class BookNarrator(FrameProcessor):
         except Exception as exc:
             logger.warning("Prefetch ahead failed: %s", exc)
 
+    async def apply_pace(self, target_pace, resume=False):
+        norm = normalize_pace_preference(target_pace)
+        if norm is None:
+            return False
+        pace_val, pref_str = norm
+        self._cancel_task(self._prefetch_task)
+        self._prefetch_task = None
+        self.pace = pace_val
+        self.prefs["pace"] = pref_str
+        await self.push_frame(
+            TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
+            FrameDirection.DOWNSTREAM,
+        )
+        try:
+            await self.adapter.set_preference(self.book_id, "pace", pref_str, "book")
+        except Exception as exc:
+            logger.warning("set_preference pace failed: %s", exc)
+        await self._play_earcon("listening_saved")
+        await emit_action_event(self, "", "Pace: " + format_pace_label(self.pace), status="ok")
+        if resume:
+            await self._resume_from_interrupted(play_exit_earcon=self.state == "FOLLOWUP_WINDOW")
+        return True
+
     async def _apply_prism_shortcut(self, action):
         if action == "continue":
             if self.state == "INVITING_CHOICE" and self._choice_block:
@@ -1163,29 +1190,11 @@ class BookNarrator(FrameProcessor):
             return True
 
         if action in ("speed_up", "slow_down"):
-            if self.pace < 0.95:
-                cur_name = "slow"
-            elif self.pace > 1.1:
-                cur_name = "fast"
-            else:
-                cur_name = "normal"
-
-            if action == "speed_up":
-                new_name = "normal" if cur_name == "slow" else "fast"
-            else:
-                new_name = "normal" if cur_name == "fast" else "slow"
-
-            self.pace = resolve_pace(new_name)
-            self.prefs["pace"] = new_name
-            await self.push_frame(
-                TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
-                FrameDirection.DOWNSTREAM,
+            new_val, _ = step_pace(self.pace, 1 if action == "speed_up" else -1)
+            await self.apply_pace(
+                new_val,
+                resume=self._soft_paused or self.state in ("NARRATING_PROSE", "FOLLOWUP_WINDOW"),
             )
-            await self.adapter.set_preference(self.book_id, "pace", new_name, "book")
-            await self._play_earcon("listening_saved")
-            await emit_action_event(self, "", "Pace: " + new_name, status="ok")
-            if self._soft_paused:
-                await self._resume_from_interrupted(play_exit_earcon=False)
             return True
 
         return False
@@ -1687,36 +1696,22 @@ class BookNarrator(FrameProcessor):
             return
 
         if msg_type == "set_pace":
-            raw_pace = msg.get("pace")
-            self.pace = resolve_pace(raw_pace)
+            norm = normalize_pace_preference(msg.get("pace"))
+            if norm is None:
+                return
+            pace_val, pace_str = norm
+            self._cancel_task(self._prefetch_task)
+            self._prefetch_task = None
+            self.pace = pace_val
+            self.prefs["pace"] = pace_str
             await self.push_frame(
                 TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(pace=self.pace)),
                 FrameDirection.DOWNSTREAM,
             )
-            pace_str = None
-            if isinstance(raw_pace, str) and raw_pace.strip() in (
-                "slow",
-                "normal",
-                "fast",
-                "0.5",
-                "0.75",
-                "1.0",
-                "1.25",
-                "1.5",
-                "1.75",
-                "2.0",
-            ):
-                pace_str = raw_pace.strip()
-            elif isinstance(raw_pace, (int, float)):
-                candidate = str(float(raw_pace))
-                if candidate in ("0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"):
-                    pace_str = candidate
-            if pace_str:
-                self.prefs["pace"] = pace_str
-                try:
-                    await self.adapter.set_preference(self.book_id, "pace", pace_str, "book")
-                except Exception as exc:
-                    logger.warning("set_preference pace failed: %s", exc)
+            try:
+                await self.adapter.set_preference(self.book_id, "pace", pace_str, "book")
+            except Exception as exc:
+                logger.warning("set_preference pace failed: %s", exc)
             return
 
         if msg_type == "set_voice":
@@ -2036,6 +2031,17 @@ class BookNarrator(FrameProcessor):
                     await self.skip_section()
                 elif nav_action == "jump_main_section":
                     await self.jump_to_main_section()
+                return
+
+            pace_cmd = parse_pace_command(text)
+            if pace_cmd is not None:
+                kind, val = pace_cmd
+                should_resume = self._soft_paused or self.state in ("NARRATING_PROSE", "FOLLOWUP_WINDOW")
+                if kind == "set":
+                    await self.apply_pace(val, resume=should_resume)
+                else:
+                    new_val, _ = step_pace(self.pace, int(val))
+                    await self.apply_pace(new_val, resume=should_resume)
                 return
 
             if cmd is not None:

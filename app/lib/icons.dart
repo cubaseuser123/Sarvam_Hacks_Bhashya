@@ -17,5 +17,8 @@ abstract final class Ph {
   static const play = IconData(0xe3d0, fontFamily: 'PhosphorFill');
   static const mic = IconData(0xe326, fontFamily: 'PhosphorFill');
   static const skip = IconData(0xe5a6, fontFamily: 'PhosphorFill');
-  static const micOff = IconData(0xe328, fontFamily: 'Phosphor');
+  static const fire = IconData(0xe242, fontFamily: 'PhosphorFill');
+  static const palette = IconData(0xe6c8, fontFamily: 'Phosphor');
+  static const caretLeft = IconData(0xe138, fontFamily: 'Phosphor');
+  static const caretRight = IconData(0xe13a, fontFamily: 'Phosphor');
 }

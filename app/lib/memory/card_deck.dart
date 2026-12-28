@@ -1,14 +1,15 @@
 import 'dart:math';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../theme.dart';
 import 'slate.dart';
 
-/// A stack of slates. Swipe the top one left, right or up (or tap it) and it
-/// slides away and goes to the bottom.
+/// A stack of slates. Swipe the top one left, right or up and it slides away to
+/// the bottom; tap it to read all of it.
 class CardDeck extends StatefulWidget {
   const CardDeck({super.key, required this.items, required this.pal});
   final List<MemoryItem> items;
@@ -79,11 +80,44 @@ class _CardDeckState extends State<CardDeck> with SingleTickerProviderStateMixin
     }
   }
 
-  void _release(MemoryItem item, Offset velocity, Size room) {
+  /// Lifts the card out of the stack into a large one holding all its words.
+  void _open(MemoryItem item, Color color) {
+    final time = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 350);
+    final pal = widget.pal;
+    Navigator.push(
+      context,
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierDismissible: true,
+        barrierLabel: 'Close card',
+        barrierColor: pal.deep.withValues(alpha: .75),
+        transitionDuration: time,
+        reverseTransitionDuration: time,
+        pageBuilder: (context, _, _) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 40),
+            child: Hero(
+              tag: item,
+              child: Material(
+                type: MaterialType.transparency,
+                child: GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Slate(item: item, color: color, ink: pal.on(color), full: true),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _release(MemoryItem item, Color color, Offset velocity, Size room) {
     final pulled = _drag;
     // A tap that slid a little still counts as a tap.
     if (pulled.distance < 16 && velocity.distance < 300) {
-      _throw(item, const Offset(-1, 0), room);
+      _open(item, color);
+      _settle(item);
     } else if (pulled.dx.abs() > 90 || velocity.dx.abs() > 700) {
       final dx = pulled.dx.abs() > 90 ? pulled.dx : velocity.dx;
       _throw(item, Offset(dx.sign * max(dx.abs(), pulled.dy.abs() + 1), pulled.dy), room);
@@ -151,19 +185,29 @@ class _CardDeckState extends State<CardDeck> with SingleTickerProviderStateMixin
       excluding: !top,
       child: Semantics(
         button: top,
-        hint: top ? 'Next card' : null,
+        hint: top ? 'Open card' : null,
+        // A swipe is not open to a screen reader.
+        customSemanticsActions: top
+            ? {const CustomSemanticsAction(label: 'Next card'): () => _throw(item, const Offset(-1, 0), room)}
+            : null,
         child: MediaQuery(
           data: MediaQuery.of(context).copyWith(gestureSettings: slop),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: top && !busy ? () => _throw(item, const Offset(-1, 0), room) : null,
+            onTap: top && !busy ? () => _open(item, color) : null,
             onPanUpdate: top && !busy ? (d) => setState(() => _drag += d.delta) : null,
-            onPanEnd: top && !busy ? (d) => _release(item, d.velocity.pixelsPerSecond, room) : null,
-            child: Slate(
-              item: item,
-              color: color,
-              ink: widget.pal.on(color),
-              written: top || item == _moving,
+            onPanEnd: top && !busy ? (d) => _release(item, color, d.velocity.pixelsPerSecond, room) : null,
+            child: Hero(
+              tag: item,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Slate(
+                  item: item,
+                  color: color,
+                  ink: widget.pal.on(color),
+                  written: top || item == _moving,
+                ),
+              ),
             ),
           ),
         ),

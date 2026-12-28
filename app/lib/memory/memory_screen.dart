@@ -33,85 +33,89 @@ class MemoryScreen extends StatelessWidget {
     final items = store.itemsOf(kind);
     final saved = store.itemsOf(MemoryKind.saved);
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: pal.overPaper,
-      child: ColoredBox(
-        color: pal.paper,
-        child: DefaultTextStyle(
-          style: txt(16, color: pal.ink),
-          child: SafeArea(
-            bottom: false,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                // Too short for header, cards and button together: scroll instead of squashing.
-                final short = box.maxHeight < 640 * MediaQuery.textScalerOf(context).scale(1);
-                final deck = items.isEmpty
-                    ? Center(child: Text('Nothing here yet.', style: txt(20)))
-                    : CardDeck(key: ValueKey(kind), items: items, pal: pal);
-                final page = Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 12, 16, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 12,
-                        children: [
-                          // The profile button sits where it does on Home.
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    'Memory',
-                                    style: txt(62, weight: 800, height: .92, spacing: -1.86),
+    return ReadingClock(
+      store: store,
+      active: active,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: pal.overPaper,
+        child: ColoredBox(
+          color: pal.paper,
+          child: DefaultTextStyle(
+            style: txt(16, color: pal.ink),
+            child: SafeArea(
+              bottom: false,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  // Too short for header, cards and button together: scroll instead of squashing.
+                  final short = box.maxHeight < 640 * MediaQuery.textScalerOf(context).scale(1);
+                  final deck = items.isEmpty
+                      ? Center(child: Text('Nothing here yet.', style: txt(20)))
+                      : CardDeck(key: ValueKey(kind), items: items, pal: pal);
+                  final page = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 12, 16, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 12,
+                          children: [
+                            // The profile button sits where it does on Home.
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      'Memory',
+                                      style: txt(62, weight: 800, height: .92, spacing: -1.86),
+                                    ),
                                   ),
                                 ),
-                              ),
-                              ProfileButton(store: store),
-                            ],
-                          ),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 8,
-                            children: [
-                              for (final MapEntry(key: tab, value: name) in _tabNames.entries)
-                                Semantics(
-                                  selected: tab == kind,
-                                  child: Btn.pill(
-                                    name,
-                                    color: tab == kind ? pal.ink : pal.wash,
-                                    fg: tab == kind ? pal.paper : pal.ink,
-                                    onTap: () => onKind(tab),
+                                ProfileButton(store: store),
+                              ],
+                            ),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                for (final MapEntry(key: tab, value: name) in _tabNames.entries)
+                                  Semantics(
+                                    selected: tab == kind,
+                                    child: Btn.pill(
+                                      name,
+                                      color: tab == kind ? pal.ink : pal.wash,
+                                      fg: tab == kind ? pal.paper : pal.ink,
+                                      onTap: () => onKind(tab),
+                                    ),
                                   ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      short ? SizedBox(height: 360, child: deck) : Expanded(child: deck),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: QuizButton(
+                          active: active,
+                          color: pal.a,
+                          foreground: pal.on(pal.a),
+                          onTap: saved.isEmpty
+                              ? () => say(context, 'Save something first, then quiz yourself')
+                              : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(builder: (_) => RecallScreen(store: store)),
                                 ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                    short ? SizedBox(height: 360, child: deck) : Expanded(child: deck),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: QuizButton(
-                        active: active,
-                        color: pal.a,
-                        foreground: pal.on(pal.a),
-                        onTap: saved.isEmpty
-                            ? () => say(context, 'Save something first, then quiz yourself')
-                            : () => Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(builder: (_) => RecallScreen(store: store)),
-                              ),
-                      ),
-                    ),
-                  ],
-                );
-                return short ? SingleChildScrollView(child: page) : page;
-              },
+                    ],
+                  );
+                  return short ? SingleChildScrollView(child: page) : page;
+                },
+              ),
             ),
           ),
         ),

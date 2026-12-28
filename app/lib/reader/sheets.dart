@@ -187,20 +187,6 @@ class SettingsForm extends StatelessWidget {
               (p, v) => p.voicePitch = v,
             ),
           ],
-          // The other sets come in one version each.
-          if (p.colours == Colours.wood)
-            choice('Appearance', {'Light': false, 'Dark': true}, p.dark, (p, v) => p.dark = v),
-          choice(
-            'Colours',
-            {
-              'Wood': Colours.wood,
-              'Royal': Colours.royal,
-              'Peacock': Colours.peacock,
-              'Saffron': Colours.saffron,
-            },
-            p.colours,
-            (p, v) => p.colours = v,
-          ),
           Text('Or just say it: “read a bit slower”.', style: txt(13)),
         ],
       ),

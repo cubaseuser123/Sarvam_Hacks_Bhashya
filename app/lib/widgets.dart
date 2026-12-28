@@ -144,6 +144,123 @@ class Btn extends StatelessWidget {
   }
 }
 
+/// The mic in a live call: a tap mutes it, and a red line strikes it through.
+class MicButton extends StatelessWidget {
+  const MicButton({
+    super.key,
+    required this.muted,
+    required this.onTap,
+    required this.color,
+    required this.fg,
+    this.size = 72,
+  });
+  final bool muted;
+  final VoidCallback onTap;
+  final Color color, fg;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Btn(
+      color: color,
+      fg: fg,
+      radius: size / 2,
+      height: size,
+      width: size,
+      padding: EdgeInsets.zero,
+      label: muted ? 'Unmute mic' : 'Mute mic',
+      onTap: onTap,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: muted ? 1 : 0),
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        builder: (context, struck, icon) =>
+            CustomPaint(foregroundPainter: _Strike(struck, color), child: icon),
+        child: Icon(Ph.mic, size: size * .47),
+      ),
+    );
+  }
+}
+
+class _Strike extends CustomPainter {
+  const _Strike(this.drawn, this.gap);
+
+  /// How much of the line is there, 0 to 1.
+  final double drawn;
+
+  /// The button's own colour, so the line stands clear of the icon.
+  final Color gap;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (drawn == 0) return;
+    final from = Offset(size.width * .06, size.height * .06);
+    final to = Offset.lerp(from, Offset(size.width * .94, size.height * .94), drawn)!;
+    final line = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = size.width * .22
+      ..color = gap;
+    canvas.drawLine(from, to, line);
+    canvas.drawLine(
+      from,
+      to,
+      line
+        ..strokeWidth = size.width * .11
+        ..color = const Color(0xFFE5484D),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Strike old) => old.drawn != drawn || old.gap != gap;
+}
+
+/// Counts reading time towards the streak while [active] and in front.
+class ReadingClock extends StatefulWidget {
+  const ReadingClock({
+    super.key,
+    required this.store,
+    required this.child,
+    this.active = true,
+    this.background = false,
+  });
+  final AppStore store;
+  final Widget child;
+  final bool active;
+
+  /// Also counts with the app out of sight, for a book that is being read aloud.
+  final bool background;
+
+  static const tick = Duration(seconds: 10);
+
+  @override
+  State<ReadingClock> createState() => _ReadingClockState();
+}
+
+class _ReadingClockState extends State<ReadingClock> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(ReadingClock.tick, (_) {
+      final life = WidgetsBinding.instance.lifecycleState;
+      final away = life != null && life != AppLifecycleState.resumed;
+      // A screen pushed on top counts for itself.
+      if (!widget.active || away && !widget.background || ModalRoute.of(context)?.isCurrent == false) return;
+      widget.store.addReading(ReadingClock.tick.inSeconds);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Content that is centred or bottom-aligned when there is room and scrolls when there is not.
 class Fill extends StatelessWidget {
   const Fill({

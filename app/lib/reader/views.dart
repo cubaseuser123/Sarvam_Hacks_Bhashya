@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
 import '../theme.dart';
@@ -29,17 +28,6 @@ class Dock extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              if (c.live != null)
-                Btn.icon(
-                  Ph.micOff,
-                  label: c.muted ? 'Unmute' : 'Mute',
-                  color: c.muted ? pal.ink : wash,
-                  fg: c.muted ? pal.paper : null,
-                  onTap: () {
-                    c.toggleMute();
-                    say(context, c.muted ? 'Mic muted. Tap the mic to talk' : 'Mic on');
-                  },
-                ),
               Btn.icon(
                 c.playing ? Ph.pause : Ph.play,
                 label: c.playing ? 'Pause' : 'Play',
@@ -47,15 +35,26 @@ class Dock extends StatelessWidget {
                 size: 56,
                 onTap: c.togglePlay,
               ),
-              Btn.icon(
-                Ph.mic,
-                label: 'Speak',
-                color: pal.ink,
-                fg: pal.paper,
-                size: 72,
-                iconSize: 34,
-                onTap: c.listen,
-              ),
+              // In a live call speaking is enough to ask, so the mic is only for muting.
+              c.live != null
+                  ? MicButton(
+                      muted: c.muted,
+                      color: pal.ink,
+                      fg: pal.paper,
+                      onTap: () {
+                        c.toggleMute();
+                        say(context, c.muted ? 'Mic muted' : 'Mic on. Just speak to ask');
+                      },
+                    )
+                  : Btn.icon(
+                      Ph.mic,
+                      label: 'Speak',
+                      color: pal.ink,
+                      fg: pal.paper,
+                      size: 72,
+                      iconSize: 34,
+                      onTap: c.listen,
+                    ),
               Btn.icon(
                 Ph.skip,
                 label: 'Skip',
@@ -66,8 +65,6 @@ class Dock extends StatelessWidget {
                   say(context, 'Skipped. Logged under Missed');
                 },
               ),
-              // Balances the mute button, so the mic stays in the middle.
-              if (c.live != null) const SizedBox(width: 48),
             ],
           ),
         ],
@@ -76,7 +73,8 @@ class Dock extends StatelessWidget {
   }
 }
 
-/// The chapter as a bar; drag the knob to go back or forward.
+/// The chapter as a bar with a mark where each section starts; drag the knob to move.
+/// Above it, the name of where the knob is, and arrows to the chapters either side.
 class _SeekBar extends StatefulWidget {
   const _SeekBar(this.c);
   final ReaderController c;
@@ -93,24 +91,125 @@ class _SeekBarState extends State<_SeekBar> {
   Widget build(BuildContext context) {
     final c = widget.c;
     final last = (c.length - 1).toDouble();
-    if (last < 1) return const SizedBox.shrink();
     final color = DefaultTextStyle.of(context).style.color!;
-    return SliderTheme(
-      data: SliderTheme.of(context)
-          .copyWith(trackHeight: 5, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9)),
-      child: Slider(
-        value: (_drag ?? c.position.toDouble()).clamp(0, last),
-        max: last,
-        activeColor: color,
-        inactiveColor: color.withValues(alpha: .25),
-        semanticFormatterCallback: (v) => 'Sentence ${v.round() + 1} of ${c.length}',
-        onChanged: (v) => setState(() => _drag = v),
-        onChangeEnd: (v) {
-          setState(() => _drag = null);
-          c.seek(v.round());
-        },
-      ),
+    final marks = c.sections;
+    final chapters = c.text?.chapters ?? const <(int, String)>[];
+    final at = chapters.indexWhere((e) => e.$1 == c.text?.index);
+    final many = chapters.length > 1 && at >= 0;
+    final shown = (_drag ?? c.position.toDouble()).round();
+    final section = marks.where((m) => m.$1 <= shown).lastOrNull?.$2;
+    final name = section ?? c.text?.title ?? '';
+
+    Widget arrow(IconData icon, String label, int to) {
+      final there = to >= 0 && to < chapters.length;
+      return Opacity(
+        opacity: there ? 1 : .3,
+        child: Btn.icon(
+          icon,
+          label: label,
+          size: 36,
+          iconSize: 18,
+          onTap: there ? () => c.openChapter(chapters[to].$1) : null,
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (many || marks.isNotEmpty)
+          Row(
+            children: [
+              if (many) arrow(Ph.caretLeft, 'Previous chapter', at - 1),
+              Expanded(
+                child: Text(
+                  many ? '${at + 1}/${chapters.length} · $name' : name,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: txt(13, weight: 700),
+                ),
+              ),
+              if (many) arrow(Ph.caretRight, 'Next chapter', at + 1),
+            ],
+          ),
+        if (last >= 1)
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+              trackShape: _Marked([for (final (i, _) in marks) i / last]),
+            ),
+            child: Slider(
+              value: (_drag ?? c.position.toDouble()).clamp(0, last),
+              max: last,
+              activeColor: color,
+              inactiveColor: color.withValues(alpha: .25),
+              semanticFormatterCallback: (v) => 'Sentence ${v.round() + 1} of ${c.length}',
+              onChanged: (v) => setState(() => _drag = v),
+              onChangeEnd: (v) {
+                setState(() => _drag = null);
+                // Let go close to a section's start and it goes there; only long chapters need it.
+                var to = v.round();
+                for (final (i, _) in marks) {
+                  if ((i - to).abs() <= c.length ~/ 50) to = i;
+                }
+                c.seek(to);
+              },
+            ),
+          ),
+      ],
     );
+  }
+}
+
+/// The slider's track with a tick at each of [at], given as fractions of its length.
+class _Marked extends RoundedRectSliderTrackShape {
+  const _Marked(this.at);
+  final List<double> at;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 2,
+  }) {
+    super.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme,
+      enableAnimation: enableAnimation,
+      textDirection: textDirection,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isDiscrete: isDiscrete,
+      isEnabled: isEnabled,
+      additionalActiveTrackHeight: additionalActiveTrackHeight,
+    );
+    final track = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final tick = Paint()
+      ..color = sliderTheme.activeTrackColor!
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    for (final part in at) {
+      final x = track.left + track.width * part;
+      context.canvas.drawLine(Offset(x, track.center.dy - 7), Offset(x, track.center.dy + 7), tick);
+    }
   }
 }
 
@@ -142,7 +241,7 @@ class ReadView extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = c.sentence.split(' ');
     // At least 3:1 against each background.
-    final unread = c.store.prefs.colours == Colours.saffron ? .68 : .55;
+    const unread = .55;
     // Smaller type when the phone is short for its text size.
     final short = MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) < 620;
     return Column(
@@ -483,15 +582,18 @@ class ListenView extends StatelessWidget {
   Widget build(BuildContext context) {
     final ink = c.store.pal.ink;
     final live = c.live != null;
-    final mic = Btn.icon(
-      Ph.mic,
-      label: 'Finish speaking',
-      color: ink,
-      fg: c.store.pal.paper,
-      size: live ? 72 : 150,
-      iconSize: live ? 34 : 70,
-      onTap: c.finishListening,
-    );
+    final paper = c.store.pal.paper;
+    final mic = live
+        ? MicButton(muted: c.muted, color: ink, fg: paper, onTap: c.toggleMute)
+        : Btn.icon(
+            Ph.mic,
+            label: 'Finish speaking',
+            color: ink,
+            fg: paper,
+            size: 150,
+            iconSize: 70,
+            onTap: c.finishListening,
+          );
     return Column(
       children: [
         Expanded(
@@ -500,7 +602,11 @@ class ListenView extends StatelessWidget {
             cross: CrossAxisAlignment.center,
             spacing: live ? 32 : 56,
             children: [
-              Text("I'm listening", textAlign: TextAlign.center, style: txt(54, weight: 800, height: .95)),
+              Text(
+                c.muted ? 'Mic is off' : "I'm listening",
+                textAlign: TextAlign.center,
+                style: txt(54, weight: 800, height: .95),
+              ),
               live
                   ? VoiceRing(levels: c.levels, size: 72, you: ink, model: ink, child: mic)
                   : Pulse(color: ink, child: mic),

@@ -4,17 +4,26 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
-import '../theme.dart';
 
 /// A school slate: a wooden frame around the writing surface, written on in chalk.
 class Slate extends StatelessWidget {
-  const Slate({super.key, required this.item, required this.color, required this.ink, this.written = true});
+  const Slate({
+    super.key,
+    required this.item,
+    required this.color,
+    required this.ink,
+    this.written = true,
+    this.full = false,
+  });
 
   final MemoryItem item;
   final Color color, ink;
 
   /// Cards under the top one show a clean surface.
   final bool written;
+
+  /// Everything on it, scrolling if need be, instead of a few lines.
+  final bool full;
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +49,19 @@ class Slate extends StatelessWidget {
       // A second faint stroke, the dusty edge a chalk line leaves.
       shadows: [Shadow(color: ink.withValues(alpha: .35), offset: const Offset(.8, .5))],
     );
+    if (full) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 18,
+          children: [
+            Text(item.label, style: chalk(16)),
+            Text(item.text, style: chalk(26)),
+            Text(item.note, style: chalk(19)),
+          ],
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -169,7 +191,7 @@ class _Frame extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 5
-        ..color = Palette.saffron.ink.withValues(alpha: .28)
+        ..color = const Color(0x472A1446)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
     );
     canvas.restore();

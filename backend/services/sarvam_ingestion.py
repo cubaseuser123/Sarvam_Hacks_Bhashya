@@ -106,6 +106,79 @@ _WEB_PAYWALL_PHRASES = (
     "already a subscriber? sign in",
 )
 
+_PUBLISHING_BOILERPLATE_PHRASES = (
+    "all rights reserved",
+    "library of congress",
+    "no part of this publication",
+    "no part of this book",
+    "permission in writing from the publisher",
+    "printed in the",
+    "published by ",
+    "isbn",
+    "issn",
+    "cataloging-in-publication",
+    "typeset in ",
+)
+_BOILERPLATE_SHORT_TITLES = {"copyright", "copyright notice", "credits", "imprint", "title page", "half title"}
+_FRONT_MATTER_CHAPTER_EXACT = {
+    "contents",
+    "cover",
+    "praise",
+    "credits",
+    "copyright",
+    "preface",
+    "foreword",
+    "prologue",
+    "dedication",
+    "acknowledgments",
+    "acknowledgements",
+    "abstract",
+    "keywords",
+    "errata",
+    "colophon",
+    "disclaimer",
+    "testimonials",
+}
+_FRONT_MATTER_CHAPTER_SUBS = (
+    "table of contents",
+    "about the author",
+    "about this book",
+    "praise for",
+    "conventions used",
+    "title page",
+    "half title",
+    "author bio",
+    "copyright",
+    "preface",
+    "foreword",
+    "prologue",
+    "dedication",
+    "acknowledgment",
+    "acknowledgement",
+    "disclaimer",
+    "colophon",
+    "errata",
+    "isbn",
+)
+_BACK_MATTER_CHAPTER_SUBS = (
+    "references",
+    "bibliography",
+    "appendix",
+    "glossary",
+    "endnotes",
+    "further reading",
+    "index",
+)
+_CHAPTER_NUM_WORDS = (
+    "one|two|three|four|five|six|seven|eight|nine|ten|"
+    "eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty"
+)
+_CHAPTER_FRONT_RE = re.compile(
+    r"^(foreword|preface|prologue|acknowledgments?|dedication|"
+    r"table of contents|about the author|epilogue|afterword|appendix(?:\s+[a-z0-9]+)?)\b",
+    re.IGNORECASE,
+)
+
 SYSTEMONE_URL = "https://api.sarvam.ai/v2/systemone"
 DIAGRAM_RELEVANCE_THRESHOLD = 0.60
 IMAGE_KIND_CRITERIA = {
@@ -996,7 +1069,9 @@ def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
 
         raw_items = []
         hash_counts = {}
-        for html_path in spine_paths:
+        multi_spine = len(spine_paths) > 1
+        for spine_idx in range(len(spine_paths)):
+            html_path = spine_paths[spine_idx]
             if html_path not in names:
                 continue
             html_text = zf.read(html_path).decode("utf-8", errors="replace")
@@ -1005,7 +1080,11 @@ def parse_epub_file(epub_path, book_id, assets_dir=UPLOAD_ASSETS_DIR, save_image
             html_dir = str(Path(html_path).parent).replace("\\", "/")
             if html_dir == ".":
                 html_dir = ""
+            marked_break = False
             for item in parser.items:
+                if multi_spine and spine_idx > 0 and item.get("kind") == "heading" and not marked_break:
+                    item["chapter_break"] = True
+                    marked_break = True
                 if item.get("kind") == "diagram" and item.get("img_src"):
                     src = item["img_src"].lstrip("/")
                     candidate = (html_dir + "/" + src).lstrip("/") if html_dir and src not in names else src
@@ -1060,8 +1139,114 @@ def parse_web_html(html_text, url, title):
     }
 
 
+def is_publishing_boilerplate(text):
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    if re.fullmatch(r"\d+\.?", raw):
+        return True
+    low = raw.lower()
+    if " " not in raw and (low.startswith(("http://", "https://")) or "@" in raw):
+        return True
+    # why: table-of-contents lines end with dot leaders (or page number after them)
+    if re.search(r"\.{2,}\s*(?:\d+\.?)?\s*$", raw):
+        return True
+    clean_short = re.sub(r"[.,!?;:।\"'()\-]+", " ", low).strip()
+    if len(raw) <= 40 and clean_short in _BOILERPLATE_SHORT_TITLES:
+        return True
+    if len(raw) <= 220 and "©" in raw:
+        return True
+    if len(raw) <= 260:
+        for phrase in _PUBLISHING_BOILERPLATE_PHRASES:
+            if phrase in low:
+                return True
+    return False
+
+
+def is_front_matter_heading(text):
+    cleaned = re.sub(r"[.,!?;:।\"'()\-]+", " ", (text or "").lower()).strip()
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return False
+    if re.match(r"^(chapter|part)\s+", cleaned):
+        return False
+    if cleaned in _FRONT_MATTER_CHAPTER_EXACT:
+        return True
+    for sub in _FRONT_MATTER_CHAPTER_SUBS:
+        if sub in cleaned:
+            return True
+    return False
+
+
+def is_back_matter_heading(text):
+    cleaned = re.sub(r"[.,!?;:।\"'()\-]+", " ", (text or "").lower()).strip()
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return False
+    for sub in _BACK_MATTER_CHAPTER_SUBS:
+        if sub in cleaned:
+            return True
+    return False
+
+
 def _is_chapter_heading(text):
-    return bool(re.match(r"^(chapter|part)\s+\d+\b", (text or "").strip(), re.IGNORECASE))
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    if re.match(r"^(?:chapter|part)\s+(?:\d+|[ivxlcdm]+|" + _CHAPTER_NUM_WORDS + r")\b", cleaned, re.IGNORECASE):
+        return True
+    if len(cleaned) <= 60 and _CHAPTER_FRONT_RE.match(cleaned):
+        return True
+    return False
+
+
+def pick_initial_reading_position(inserted_chapters):
+    """Pick the opening main-section (chapter_idx, block_id) after front matter."""
+    if not inserted_chapters:
+        return (None, None)
+
+    for ch in inserted_chapters:
+        ch_title = ch.get("title") or ""
+        blocks = ch.get("blocks") or []
+        if not blocks:
+            continue
+        if is_front_matter_heading(ch_title) or is_back_matter_heading(ch_title):
+            continue
+
+        # Split chapter blocks into heading sections to skip inline prefaces before main content
+        boundaries = []
+        for idx in range(len(blocks)):
+            if blocks[idx].get("type") == "heading":
+                boundaries.append(idx)
+
+        sections = []
+        if not boundaries:
+            sections.append((0, len(blocks), ch_title))
+        else:
+            if boundaries[0] > 0:
+                sections.append((0, boundaries[0], ""))
+            for bidx in range(len(boundaries)):
+                start = boundaries[bidx]
+                end = boundaries[bidx + 1] if bidx + 1 < len(boundaries) else len(blocks)
+                sections.append((start, end, blocks[start].get("raw_text") or ""))
+
+        for start, end, sec_title in sections:
+            if is_front_matter_heading(sec_title) or is_back_matter_heading(sec_title):
+                continue
+            words = 0
+            media = 0
+            for pos in range(start, end):
+                blk = blocks[pos]
+                if blk.get("type") == "prose_sentence":
+                    words += len((blk.get("raw_text") or "").split())
+                elif blk.get("type") in ("diagram", "code"):
+                    media += 1
+            if words >= 6 or media > 0:
+                return (ch["chapter_idx"], blocks[start]["block_id"])
+
+    first = inserted_chapters[0]
+    first_blocks = first.get("blocks") or []
+    return (first["chapter_idx"], first_blocks[0]["block_id"] if first_blocks else None)
 
 
 def parse_diagram_relevance(data, threshold=DIAGRAM_RELEVANCE_THRESHOLD):
@@ -1258,10 +1443,10 @@ async def build_chapters_from_items(
             kind = item.get("kind")
             if kind == "heading":
                 text = (item.get("text") or "").strip()
-                if not text:
+                if not text or is_publishing_boilerplate(text):
                     continue
                 last_heading = text
-                if _is_chapter_heading(text) and cur_blocks:
+                if (_is_chapter_heading(text) or item.get("chapter_break")) and cur_blocks:
                     push_current_chapter()
                     cur_idx += 1
                     cur_title = text
@@ -1276,7 +1461,8 @@ async def build_chapters_from_items(
 
             if kind == "paragraph":
                 for sent in split_sentences(item.get("text") or ""):
-                    cur_blocks.append({"type": "prose_sentence", "raw_text": sent})
+                    if not is_publishing_boilerplate(sent):
+                        cur_blocks.append({"type": "prose_sentence", "raw_text": sent})
                 continue
 
             if kind == "diagram":
@@ -1376,6 +1562,20 @@ async def build_chapters_from_items(
             await http_client.aclose()
 
     push_current_chapter()
+    non_empty = []
+    for ch in chapters:
+        has_content = False
+        for blk in ch.get("blocks") or []:
+            if blk.get("type") in ("prose_sentence", "diagram", "code"):
+                has_content = True
+                break
+        if has_content:
+            non_empty.append(ch)
+    if non_empty:
+        chapters = non_empty
+    for idx in range(len(chapters)):
+        chapters[idx]["chapter_idx"] = idx + 1
+
     if not chapters:
         chapters.append(
             {
@@ -1484,6 +1684,7 @@ class SarvamIngestionService(IngestionService):
                         )
 
             with db.connection() as conn:
+                inserted_chapters = []
                 for chapter in chapters:
                     books_service.insert_chapter(
                         conn,
@@ -1492,6 +1693,7 @@ class SarvamIngestionService(IngestionService):
                         chapter["title"],
                         chapter["outline"],
                     )
+                    inserted_blocks = []
                     for block in chapter["blocks"]:
                         inserted = books_service.insert_block(
                             conn,
@@ -1500,6 +1702,7 @@ class SarvamIngestionService(IngestionService):
                             language=book["language"],
                             **block,
                         )
+                        inserted_blocks.append(inserted)
                         spec = block.get("diagram_spec") or {}
                         if block.get("type") == "diagram" and spec.get("status") == "unavailable":
                             conn.execute(
@@ -1514,6 +1717,13 @@ class SarvamIngestionService(IngestionService):
                                     db.utc_now_iso(),
                                 ),
                             )
+                    inserted_chapters.append(
+                        {
+                            "chapter_idx": chapter["chapter_idx"],
+                            "title": chapter["title"],
+                            "blocks": inserted_blocks,
+                        }
+                    )
 
                 if pages_failed > 0:
                     conn.execute(
@@ -1555,6 +1765,14 @@ class SarvamIngestionService(IngestionService):
                     prep_message=prep_msg,
                     completeness=completeness,
                 )
+                if not is_paywall:
+                    start_ch, start_block_id = pick_initial_reading_position(inserted_chapters)
+                    if start_ch is not None and start_block_id is not None:
+                        # why: land on the opening main section while keeping progress_pct at 0%
+                        conn.execute(
+                            "UPDATE books SET current_chapter_idx = ?, last_block_id = ? WHERE book_id = ?",
+                            (start_ch, start_block_id, book_id),
+                        )
         except Exception as exc:  # noqa: BLE001
             logger.exception("sarvam ingestion failed for book %s", book_id)
             try:

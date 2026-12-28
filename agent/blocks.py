@@ -121,6 +121,7 @@ async def speak_cached_block_audio(narrator, block, zoom_tag, text, translate=Tr
         voice_b,
         target_lang,
         pitch_val,
+        pace=narrator.pace,
     )
     pcm = read_cache(path)
     if pcm is not None:

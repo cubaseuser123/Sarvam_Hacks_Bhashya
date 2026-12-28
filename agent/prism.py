@@ -16,12 +16,13 @@ INTENT_CRITERIA = {
     "read_literal_code": "read the raw literal code line by line (e.g. read literal code, exact code padho)",
     "read_citation": "read the citation or reference (e.g. read citation, reference padho)",
     "toggle_busy_mode": "switch busy mode on or off (e.g. busy mode on, turn off busy mode, busy mode chalu karo)",
-    "speed_up": "read faster or increase speed (e.g. go faster, thoda tez padho, speed up)",
-    "slow_down": "read slower or decrease speed (e.g. slow down, dheere padho, thoda slow karo)",
+    "speed_up": "read faster or increase speed without naming a specific number (e.g. go faster, thoda tez padho, speed up)",
+    "slow_down": "read slower or decrease speed without naming a specific number (e.g. slow down, decrease speed, reduce speed, slower, dheere padho, thoda slow karo)",
     "needs_llm": (
         "a question about the book, asking for an explanation or analogy, "
         "language or translation requests, going back to a previous passage, "
         "jumping to the main section or a named section, "
+        "setting a specific numeric speed like 2x or 0.75x, "
         "saving a passage, web search, recall quiz, "
         "or a multi-intent utterance combining two actions"
     ),

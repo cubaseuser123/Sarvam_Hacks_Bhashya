@@ -29,6 +29,17 @@ class Dock extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
+              if (c.live != null)
+                Btn.icon(
+                  Ph.micOff,
+                  label: c.muted ? 'Unmute' : 'Mute',
+                  color: c.muted ? pal.ink : wash,
+                  fg: c.muted ? pal.paper : null,
+                  onTap: () {
+                    c.toggleMute();
+                    say(context, c.muted ? 'Mic muted. Tap the mic to talk' : 'Mic on');
+                  },
+                ),
               Btn.icon(
                 c.playing ? Ph.pause : Ph.play,
                 label: c.playing ? 'Pause' : 'Play',
@@ -55,6 +66,8 @@ class Dock extends StatelessWidget {
                   say(context, 'Skipped. Logged under Missed');
                 },
               ),
+              // Balances the mute button, so the mic stays in the middle.
+              if (c.live != null) const SizedBox(width: 48),
             ],
           ),
         ],

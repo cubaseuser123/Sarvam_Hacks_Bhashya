@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -161,17 +162,45 @@ def in_language(messages, prefs):
     return messages
 
 
+# why: STT writes a stop many ways ("Stop, stop.", "please stop", "रुको"), and a missed one restarts the sentence
+COMMAND_WORDS = {
+    "pause": {"stop", "pause", "ruko", "ruk", "roko", "wait", "hold", "रुको", "रुक", "रुकिए", "रोको", "स्टॉप", "स्टाप", "पॉज़", "पॉज"},
+    "continue": {"continue", "resume", "chalo"},
+    "skip": {"skip", "next"},
+    "repeat": {"repeat"},
+}
+FILLER_WORDS = set(
+    "please okay ok yes no hey now it this that there just here the reading narration can could you for a on "
+    "second sec minute moment bhashya jao जाओ अब ज़रा जरा प्लीज़ प्लीज ओके".split()
+)
+RESTART = re.compile(
+    r"\b(start|begin|read|restart|go back)\b.*\bfrom (the )?(very )?(start|beginning|top)\b|"
+    r"\b(start|begin) (it |this |the \w+ )?(all )?over\b|^restart( the (book|chapter|reading))?$|शुरू से"
+)
+
+
+def _words(text):
+    return re.sub(r"[.,!?;:।\-]", " ", text.lower().replace("’", "'")).split()
+
+
 def parse_tier0_command(text):
-    cleaned = text.strip().lower().strip(".!?,;:")
-    if cleaned in ("pause", "ruko", "stop"):
-        return "pause"
-    if cleaned in ("continue", "resume", "chalo"):
-        return "continue"
-    if cleaned in ("skip", "next"):
-        return "skip"
-    if cleaned == "repeat":
-        return "repeat"
+    """A command only when every word is the command or filler, so questions are left alone."""
+    words = _words(text)
+    if not words or len(words) > 8:
+        return None
+    for command, names in COMMAND_WORDS.items():
+        if any(w in names for w in words) and all(w in names or w in FILLER_WORDS for w in words):
+            return command
     return None
+
+
+def asks_restart(text):
+    """"chapter", "book" or None."""
+    words = _words(text)
+    # ponytail: a phrase pattern; other wordings go to the model, which has a restart action
+    if len(words) > 14 or not RESTART.search(" ".join(words)):
+        return None
+    return "book" if "book" in words else "chapter"
 
 
 def build_context_messages(
@@ -284,6 +313,10 @@ class BookNarrator(FrameProcessor):
         self._last_recall_answer = ""
 
         self._soft_paused = False
+        self._user_speaking = False
+        # "Save it" soon after an answer means the answer.
+        self.answered_at = float("-inf")
+        self.saved_this_turn = False
         self._choice_block = None
         self._read_task = None
         self._followup_task = None
@@ -299,7 +332,36 @@ class BookNarrator(FrameProcessor):
         self._client = AsyncSarvamAI(api_subscription_key=api_key)
         self._http_client = httpx.AsyncClient(timeout=5.0)
 
-    async def start_reading(self, book_id="demo_doet", chapter_idx=2, check_resume=True):
+    async def _load_prefs(self, book_id):
+        pref_res = await self.adapter.get_preferences(book_id)
+        if not pref_res.get("ok"):
+            return
+        self.prefs = pref_res.get("preferences") or {}
+        self.mode = self.prefs.get("mode", "normal")
+        self.diagram_depth = self.prefs.get("diagram_depth", "zoom0")
+        self.pace = resolve_pace(self.prefs.get("pace", "normal"))
+        pack = self.prefs.get("voice_pack")
+        if pack in VOICE_PACKS:
+            self.voice_pack = pack
+            self.voice_style = VOICE_PACKS[pack]["default_style"]
+        style = self.prefs.get("voice_style")
+        if style in VOICE_PACKS[self.voice_pack]["styles"]:
+            self.voice_style = style
+        pitch = self.prefs.get("voice_pitch")
+        if pitch in PITCH_PRESETS:
+            self.voice_pitch = pitch
+        # why: the pipeline's voice starts as the male companion, so answers need the chosen pack's set
+        _, voice_b = resolve_voices(self.voice_pack, self.voice_style)
+        await self.push_frame(
+            TTSUpdateSettingsFrame(
+                delta=SarvamTTSService.Settings(
+                    voice=voice_b, pitch=resolve_pitch(self.voice_pitch), pace=self.pace
+                )
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+
+    async def start_reading(self, book_id="demo_doet", chapter_idx=2, check_resume=True, from_start=False):
         self._cancel_task(self._read_task)
         self._cancel_task(self._followup_task)
         self._cancel_task(self._empty_resume_task)
@@ -321,22 +383,7 @@ class BookNarrator(FrameProcessor):
             logger.warning("Failed to load chapter %s/%s: %s", book_id, chapter_idx, res.get("error"))
             return
 
-        pref_res = await self.adapter.get_preferences(book_id)
-        if pref_res.get("ok"):
-            self.prefs = pref_res.get("preferences") or {}
-            self.mode = self.prefs.get("mode", "normal")
-            self.diagram_depth = self.prefs.get("diagram_depth", "zoom0")
-            self.pace = resolve_pace(self.prefs.get("pace", "normal"))
-            pack = self.prefs.get("voice_pack")
-            if pack in VOICE_PACKS:
-                self.voice_pack = pack
-                self.voice_style = VOICE_PACKS[pack]["default_style"]
-            style = self.prefs.get("voice_style")
-            if style in VOICE_PACKS[self.voice_pack]["styles"]:
-                self.voice_style = style
-            pitch = self.prefs.get("voice_pitch")
-            if pitch in PITCH_PRESETS:
-                self.voice_pitch = pitch
+        await self._load_prefs(book_id)
 
         book_meta = res.get("book") or {}
         chap_meta = res.get("chapter") or {}
@@ -344,7 +391,7 @@ class BookNarrator(FrameProcessor):
         self.chapter_title = chap_meta.get("title") or ""
         self.outline = res.get("outline")
         self.blocks = res.get("blocks") or []
-        self.current_idx = self._find_block_index(res.get("last_block_id"))
+        self.current_idx = 0 if from_start else self._find_block_index(res.get("last_block_id"))
         self.interrupted_block_id = None
 
         keyterms = extract_keyterms(self.blocks)
@@ -392,7 +439,9 @@ class BookNarrator(FrameProcessor):
         self._start_prose_loop()
 
     async def start_default(self):
-        """The book to open on connect, unless the client has already asked for one."""
+        """The book to open on connect, unless the client asks for one first."""
+        # why: the app names its book a moment after connecting; starting at once spoke over it
+        await asyncio.sleep(3.0)
         async with self._load_lock:
             if not self._client_chose:
                 await self.start_reading("demo_doet", 2)
@@ -865,14 +914,17 @@ class BookNarrator(FrameProcessor):
         self._empty_resume_task = None
         self._start_prose_loop()
 
-    async def _start_followup_window(self):
+    async def _start_followup_window(self, seconds=None):
+        seconds = seconds or self.followup_seconds
         self._cancel_task(self._followup_task)
         await self._set_state("FOLLOWUP_WINDOW")
-        self._followup_task = asyncio.create_task(self._followup_timer())
+        self._followup_task = asyncio.create_task(self._followup_timer(seconds))
 
-    async def _followup_timer(self):
+    async def _followup_timer(self, seconds):
         try:
-            await asyncio.sleep(self.followup_seconds)
+            await asyncio.sleep(seconds)
+            while self._user_speaking:
+                await asyncio.sleep(self.followup_seconds)
             if self.state == "FOLLOWUP_WINDOW":
                 await self._resume_from_interrupted(play_exit_earcon=True)
         except asyncio.CancelledError:
@@ -933,7 +985,8 @@ class BookNarrator(FrameProcessor):
             return True
 
         if action in ("pause", "repeat", "skip"):
-            await self._apply_transport_command(action)
+            # why: a spoken stop goes quiet and listens; only the app's pause button just pauses
+            await self._apply_transport_command("interrupt" if action == "pause" else action)
             return True
 
         if action == "walkthrough_diagram":
@@ -1025,7 +1078,6 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._block_task)
         self._read_task = None
         self._soft_paused = False
-        await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
 
         block_id = self._current_block_id()
         if block_id:
@@ -1052,6 +1104,11 @@ class BookNarrator(FrameProcessor):
             await self._set_state("IDLE")
 
     async def jump_to_chapter(self, target_chapter):
+        """Reads that chapter from its first line.
+
+        It sends no interruption: the listener's speech already did, and one sent from
+        inside a tool call cancels the call before the chapter has loaded.
+        """
         res = await self.adapter.get_chapter_blocks(self.book_id, target_chapter)
         if not res.get("ok"):
             return res
@@ -1061,8 +1118,7 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._choice_task)
         self._cancel_task(self._block_task)
         self._soft_paused = False
-        await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
-        await self.start_reading(self.book_id, target_chapter, check_resume=False)
+        await self.start_reading(self.book_id, target_chapter, check_resume=False, from_start=True)
         return {"ok": True, "chapter_idx": target_chapter}
 
     async def prepare_recall(self, scope, moment="on_demand"):
@@ -1189,6 +1245,7 @@ class BookNarrator(FrameProcessor):
             self._soft_paused = False
             self.quiz = {"id": str(msg.get("id") or ""), "text": line}
             await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await self._load_prefs(self.book_id)
             await self._set_state("RECALL_CHECKIN")
             await self._quiz_turn(QUIZ_ASK)
 
@@ -1420,6 +1477,7 @@ class BookNarrator(FrameProcessor):
             speaking = self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE")
             if speaking and not self._soft_paused:
                 await self._soft_pause_prose()
+            self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             self._empty_resume_task = None
             self._soft_paused = False
@@ -1478,25 +1536,24 @@ class BookNarrator(FrameProcessor):
             await self._handle_client_message(frame.message)
             return
 
+        # why: speech frames stop here. The narrator takes the transcript itself, so a user turn
+        # opened downstream waited for words that never came, held back the reply to a tool call,
+        # then answered "sorry, my reply was cut off" over the book.
         if isinstance(frame, (ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
+            self._user_speaking = True
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
             if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") and not self._soft_paused:
                 await self._soft_pause_prose()
-                return
-            if self.state == "FOLLOWUP_WINDOW" or self._soft_paused:
-                return
-            await self.push_frame(frame, direction)
+            elif not self._soft_paused:
+                await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
             return
 
         if isinstance(frame, (ProposedUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)):
+            self._user_speaking = False
             if self._soft_paused:
                 self._cancel_task(self._empty_resume_task)
                 self._empty_resume_task = asyncio.create_task(self._auto_resume_if_silent())
-                return
-            if self.state == "FOLLOWUP_WINDOW":
-                return
-            await self.push_frame(frame, direction)
             return
 
         if isinstance(frame, InterimTranscriptionFrame):
@@ -1508,6 +1565,9 @@ class BookNarrator(FrameProcessor):
             self._cancel_task(self._empty_resume_task)
             self._cancel_task(self._choice_task)
             text = (frame.text or "").strip()
+            self._user_speaking = False
+            self.saved_this_turn = False
+            logger.info("Heard %r in %s", text, self.state)
 
             if self.quiz:
                 # One answer per question; anything said after it is not graded again.
@@ -1530,6 +1590,14 @@ class BookNarrator(FrameProcessor):
                 await self.cancel_web_search()
                 return
 
+            restart = asks_restart(text)
+            if restart:
+                self.recall_anchors = []
+                res = await self.jump_to_chapter(1 if restart == "book" else self.chapter_idx)
+                if not res.get("ok"):
+                    await self.jump_to_chapter(self.chapter_idx)
+                return
+
             cmd = parse_tier0_command(text)
             if self.state == "RECALL_CHECKIN":
                 if cmd in ("skip", "continue"):
@@ -1545,7 +1613,8 @@ class BookNarrator(FrameProcessor):
                     FrameDirection.DOWNSTREAM,
                 )
                 if self.recall_anchors:
-                    self._last_recall_answer = text
+                    # why: "can you repeat that?" is not an answer to grade
+                    self._last_recall_answer = "" if asks_again(text) else text
                     self._recall_graded_this_turn = False
                     idx = min(self.recall_index, len(self.recall_anchors) - 1)
                     anchor = self.recall_anchors[idx]
@@ -1583,7 +1652,7 @@ class BookNarrator(FrameProcessor):
                     self.current_idx = self._find_block_index(block["block_id"]) + 1
                     self._start_prose_loop()
                     return
-                await self._apply_transport_command(cmd)
+                await self._apply_transport_command("interrupt" if cmd == "pause" else cmd)
                 return
 
             block_cmd = parse_block_command(text)
@@ -1731,10 +1800,12 @@ class BookNarrator(FrameProcessor):
 
             # why: only log Q&A and open followup when Voice B finishes a CONVERSING turn
             if self.state == "CONVERSING":
-                answer = self._latest_assistant_reply()
+                # why: "Saved." is not an answer, and must not be what the next "save it" saves
+                answer = "" if self.saved_this_turn else self._latest_assistant_reply()
                 source = self.last_qa_source
                 self.last_qa_source = "book"
                 if answer:
+                    self.answered_at = time.monotonic()
                     self.qa_history.append((self.last_user_question, answer))
                     if len(self.qa_history) > 4:
                         self.qa_history = self.qa_history[-4:]
@@ -1776,7 +1847,9 @@ class BookNarrator(FrameProcessor):
                             except Exception as exc:
                                 logger.warning("save_memory_anchor qa_friction failed: %s", exc)
 
-                await self._start_followup_window()
+                # why: a question back needs time to be answered before the book starts again
+                asked_back = self._latest_assistant_reply().endswith("?")
+                await self._start_followup_window(8.0 if asked_back else None)
 
             await self.push_frame(frame, direction)
             return

@@ -20,7 +20,7 @@ class AppStore extends ChangeNotifier {
   final SharedPreferencesAsync _disk;
 
   List<Book> books = sampleBooks();
-  List<MemoryItem> memory = sampleMemory();
+  List<MemoryItem> memory = [];
   Prefs prefs = Prefs();
   String? _lastBookId;
 
@@ -39,10 +39,9 @@ class AppStore extends ChangeNotifier {
         ..memory = memory
         ..prefs = prefs
         .._lastBookId = j['last_book_id'] as String?;
-      // Swap earlier builds' sample cards for the current ones; the listener's own stay.
+      // Drop the sample cards of earlier builds; the listener's own stay.
       if (memory.any((m) => retiredSamples.contains(m.text))) {
         memory.removeWhere((m) => retiredSamples.contains(m.text));
-        memory.addAll(sampleMemory());
         store._changed();
       }
     } catch (error) {

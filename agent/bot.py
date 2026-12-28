@@ -15,29 +15,13 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 from agent import get_adapter
 from agent.audio import DEFAULT_VOICE_PACK, resolve_voices
-from agent.narrator import BookNarrator
+from agent.narrator import BookNarrator, SYSTEM_PROMPT
 from agent.tools import build_tools_schema, register_voice_tools
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 
 VOICE_B_SPEAKER = resolve_voices(DEFAULT_VOICE_PACK)[1]
-SYSTEM_PROMPT = (
-    "You are Bhashya, a helpful reading companion. "
-    # why: left to match the speaker, the model drifted into Hindi on English questions
-    "Reply concisely in English. Indian accents, names or the odd Hindi word do not change this. "
-    "Use another language only when the message names one or the listener asks for it in words; "
-    "then write Hindi words in Devanagari script and English technical terms in Latin script. "
-    "When explaining diagrams, follow the execution and data flow step by step, "
-    "call out side dependencies, decision branches, and loops, and never describe "
-    "pixel positions or guess unreadable labels. "
-    "Use your registered tools when appropriate: call save_passage when asked to save or bookmark, "
-    "set_preference for pace/mode/diagram_depth/explanation_language changes, "
-    "navigate for continue/pause/restart/repeat/skip/jump (asked to stop or pause, call it and say nothing), "
-    "diagram_action or code_action or read_citation for block actions, web_search only when asked for "
-    "outside or up-to-date facts, and start_recall/record_recall_result during quizzes. "
-    "If any tool returns ok=false, clearly tell the listener what failed."
-)
 
 
 async def run_bot(webrtc_connection):

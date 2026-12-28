@@ -53,9 +53,17 @@ def format_resume_recap(book_title, chapter_title, anchors, mode="normal"):
     )
 
 
-def build_recall_messages(book_title, chapter_title, anchor, moment, user_text=None, remaining=0):
+def build_recall_system(
+    book_title,
+    chapter_title,
+    anchor,
+    moment,
+    has_answer=False,
+    remaining=0,
+    reply_lang_name="English",
+):
     lines = [
-        "[Recall Check-In]",
+        "Recall Check-In",
         "Moment: " + str(moment),
         "Book: " + str(book_title or "Unknown"),
         "Chapter: " + str(chapter_title or "Unknown"),
@@ -69,13 +77,12 @@ def build_recall_messages(book_title, chapter_title, anchor, moment, user_text=N
     if reason:
         lines.append("Saved reason: " + reason)
 
-    if user_text is None:
+    if not has_answer:
         lines.append(
             "Ask the listener briefly in 1-2 sentences to explain this point in their own words. "
             "Quote their saved reason if present."
         )
     else:
-        lines.append("[Listener Answer]\n" + user_text)
         lines.append(
             "Evaluate the listener's answer concisely in 1-2 sentences, and call "
             'record_recall_result(anchor_id="'
@@ -85,4 +92,23 @@ def build_recall_messages(book_title, chapter_title, anchor, moment, user_text=N
         if remaining > 0:
             lines.append("After recording, introduce the next anchor briefly if one is returned.")
 
-    return [{"role": "user", "content": "\n".join(lines)}]
+    lines.append(
+        "Default reply language: "
+        + str(reply_lang_name)
+        + " (switch only if the listener asks for another language)."
+    )
+    return "\n".join(lines)
+
+
+def build_recall_messages(
+    book_title=None,
+    chapter_title=None,
+    anchor=None,
+    moment=None,
+    user_text=None,
+    remaining=0,
+):
+    cleaned = (user_text or "").strip()
+    if cleaned:
+        return [{"role": "user", "content": cleaned}]
+    return [{"role": "user", "content": "Ask me the recall question now."}]

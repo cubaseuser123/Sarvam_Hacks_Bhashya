@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/api.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
@@ -15,9 +16,11 @@ Future<void> _toServer(BuildContext context, AppStore store, Future<void> Functi
     // Preparing takes a moment.
     await Future<void>.delayed(const Duration(seconds: 2));
     await store.sync();
+  } on Refused catch (error) {
+    if (context.mounted) say(context, error.reason);
   } on Object catch (error) {
     debugPrint('Adding to the server failed: $error');
-    if (context.mounted) say(context, 'The server did not take it');
+    if (context.mounted) say(context, 'Cannot reach the server. Check your connection');
   }
 }
 

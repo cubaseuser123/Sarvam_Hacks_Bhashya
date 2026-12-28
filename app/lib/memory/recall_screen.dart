@@ -69,11 +69,18 @@ class _RecallScreenState extends State<RecallScreen> {
 
   void _ask() => _voice?.askQuiz('$_at', _items[_at].text);
 
+  void _missed(String note) => widget.store.remember(
+    MemoryItem(kind: MemoryKind.missed, text: _items[_at].text, note: note, tag: 'Quiz'),
+  );
+
   void _onVoice(VoiceEvent event) {
     switch (event) {
       // A grade for a question already left behind is dropped.
       case QuizGraded(:final id, :final mastery) when id == '$_at':
         widget.store.grade(_items[_at], mastery);
+        if (mastery != Mastery.solid) {
+          _missed(mastery == Mastery.shaky ? 'You only got part of this.' : 'You did not get this one.');
+        }
         setState(() {
           _grade = mastery;
           _answered = true;
@@ -160,7 +167,14 @@ class _RecallScreenState extends State<RecallScreen> {
                 style: txt(34, weight: 600, height: 1.14),
               ),
               Text(live ? 'Listen, then answer out loud.' : 'In your own words.', style: txt(16)),
-              if (live && !last) Btn.pill('Skip this one', onTap: _next),
+              if (live && !last)
+                Btn.pill(
+                  'Skip this one',
+                  onTap: () {
+                    _missed('You skipped the question about this.');
+                    _next();
+                  },
+                ),
             ],
           ),
         ),

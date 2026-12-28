@@ -23,11 +23,22 @@ const voiceStyles = {
 
 /// One piece of a chapter from the server: a sentence, a heading, a figure or a code sample.
 class Block {
-  const Block(this.id, this.type, this.text, {this.explanation, this.code, this.steps = const {}});
+  const Block(
+    this.id,
+    this.type,
+    this.text, {
+    this.explanation,
+    this.code,
+    this.image,
+    this.steps = const {},
+  });
   final String id, type, text;
 
   /// What the AI says about a figure or code sample.
   final String? explanation, code;
+
+  /// The figure's picture, as a path on the server.
+  final String? image;
 
   /// The words for each highlighted region of a figure.
   final Map<String, String> steps;
@@ -41,6 +52,7 @@ class Block {
       j['raw_text'] as String? ?? '',
       explanation: (figure?['zoom0_text'] ?? code?['purpose_explanation']) as String?,
       code: code?['raw_code'] as String?,
+      image: j['asset_url'] as String?,
       steps: {
         for (final s in (figure?['zoom1_steps'] as List? ?? const []).cast<Map<String, dynamic>>())
           s['region_id'] as String: s['text'] as String,
@@ -69,6 +81,19 @@ class ChapterText {
   int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
 }
 
+/// The server's reason for a failed import is a raw error; this is what it means to a reader.
+String importProblem(String raw) {
+  final text = raw.toLowerCase();
+  if (text.contains("'401 ") || text.contains("'403 ")) return 'That site does not allow importing';
+  if (text.contains("'404 ")) return 'That page was not found';
+  if (text.contains('max_page_limit')) return 'That PDF has too many pages';
+  if (text.contains('timeout') || text.contains('timed out')) return 'Reading it took too long';
+  if (text.contains('429') || text.contains('quota') || text.contains('credit')) {
+    return 'The server cannot read more files right now';
+  }
+  return 'This could not be imported';
+}
+
 class Book {
   Book({
     required this.id,
@@ -79,6 +104,7 @@ class Book {
     this.sample = false,
     this.remote = false,
     this.ready = true,
+    this.failed = false,
     this.chapter = 1,
   });
 
@@ -99,6 +125,9 @@ class Book {
 
   bool get readable => sample || remote && ready;
 
+  /// The server could not import it; [detail] says why.
+  final bool failed;
+
   Map<String, Object> toJson() => {
     'id': id,
     'title': title,
@@ -108,6 +137,7 @@ class Book {
     'sample': sample,
     'remote': remote,
     'ready': ready,
+    'failed': failed,
     'chapter': chapter,
   };
 
@@ -120,20 +150,25 @@ class Book {
     sample: j['sample'] as bool,
     remote: j['remote'] as bool? ?? false,
     ready: j['ready'] as bool? ?? true,
+    failed: j['failed'] as bool? ?? false,
     chapter: j['chapter'] as int? ?? 1,
   );
 
   /// A book card from GET /api/books.
   factory Book.fromServer(Map<String, dynamic> j) {
     final ready = j['status'] == 'ready';
+    final failed = j['status'] == 'failed';
     final chapter = j['current_chapter_idx'] as int? ?? 1;
     return Book(
       id: j['book_id'] as String,
       title: j['title'] as String,
-      detail: (ready && j['completeness'] == 'complete' ? j['author'] : j['prep_message']) as String? ?? '',
+      detail: failed
+          ? importProblem(j['prep_message'] as String? ?? '')
+          : (ready && j['completeness'] == 'complete' ? j['author'] : j['prep_message']) as String? ?? '',
       progress: ((j['progress_pct'] as num? ?? 0) / 100).clamp(0, 1).toDouble(),
       remote: true,
       ready: ready,
+      failed: failed,
       chapter: chapter < 1 ? 1 : chapter,
     );
   }

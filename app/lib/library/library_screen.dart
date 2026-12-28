@@ -98,6 +98,8 @@ class BookCover extends StatelessWidget {
                   child: Text(
                     book.readable
                         ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
+                        : book.failed
+                        ? 'Failed'
                         : 'Not ready yet',
                     maxLines: 1,
                     style: txt(13),

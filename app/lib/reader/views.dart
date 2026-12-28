@@ -10,7 +10,7 @@ import 'motion.dart';
 import 'reader_controller.dart';
 import 'sheets.dart';
 
-/// Repeat, play/pause, mic, skip.
+/// Where you are in the chapter, then pause, mic and skip.
 class Dock extends StatelessWidget {
   const Dock({super.key, required this.c});
   final ReaderController c;
@@ -20,37 +20,82 @@ class Dock extends StatelessWidget {
     final pal = c.store.pal;
     final wash = pal.wash;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 22),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
         children: [
-          Btn.icon(Ph.repeat, label: 'Repeat', color: wash, onTap: c.repeat),
-          Btn.icon(
-            c.playing ? Ph.pause : Ph.play,
-            label: c.playing ? 'Pause' : 'Play',
-            color: wash,
-            size: 64,
-            onTap: c.togglePlay,
-          ),
-          Btn.icon(
-            Ph.mic,
-            label: 'Speak',
-            color: pal.ink,
-            fg: pal.paper,
-            size: 96,
-            iconSize: 44,
-            onTap: c.listen,
-          ),
-          Btn.icon(
-            Ph.skip,
-            label: 'Skip',
-            color: wash,
-            onTap: () {
-              c.skip();
-              say(context, 'Skipped. Logged under Missed');
-            },
+          _SeekBar(c),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              Btn.icon(
+                c.playing ? Ph.pause : Ph.play,
+                label: c.playing ? 'Pause' : 'Play',
+                color: wash,
+                size: 56,
+                onTap: c.togglePlay,
+              ),
+              Btn.icon(
+                Ph.mic,
+                label: 'Speak',
+                color: pal.ink,
+                fg: pal.paper,
+                size: 72,
+                iconSize: 34,
+                onTap: c.listen,
+              ),
+              Btn.icon(
+                Ph.skip,
+                label: 'Skip',
+                color: wash,
+                size: 56,
+                onTap: () {
+                  c.skip();
+                  say(context, 'Skipped. Logged under Missed');
+                },
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The chapter as a bar; drag the knob to go back or forward.
+class _SeekBar extends StatefulWidget {
+  const _SeekBar(this.c);
+  final ReaderController c;
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  /// Where the knob is while it is being dragged.
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    final last = (c.length - 1).toDouble();
+    if (last < 1) return const SizedBox.shrink();
+    final color = DefaultTextStyle.of(context).style.color!;
+    return SliderTheme(
+      data: SliderTheme.of(context)
+          .copyWith(trackHeight: 5, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9)),
+      child: Slider(
+        value: (_drag ?? c.position.toDouble()).clamp(0, last),
+        max: last,
+        activeColor: color,
+        inactiveColor: color.withValues(alpha: .25),
+        semanticFormatterCallback: (v) => 'Sentence ${v.round() + 1} of ${c.length}',
+        onChanged: (v) => setState(() => _drag = v),
+        onChangeEnd: (v) {
+          setState(() => _drag = null);
+          c.seek(v.round());
+        },
       ),
     );
   }
@@ -138,7 +183,14 @@ class ReadView extends StatelessWidget {
             spacing: 10,
             children: [
               Eq(color: Palette.onA, playing: c.playing),
-              Expanded(child: Text('The author, word for word', style: txt(15, weight: 700, height: 1.2))),
+              Expanded(
+                child: Text(
+                  c.asking
+                      ? 'The AI asked you something. Answer aloud, or say “skip”'
+                      : 'The author, word for word',
+                  style: txt(15, weight: 700, height: 1.2),
+                ),
+              ),
               if (c.live == null) Btn.pill('Figure next', onTap: c.openFigure),
             ],
           ),
@@ -344,12 +396,23 @@ class ExplainView extends StatelessWidget {
         ? block?.explanation ?? block?.text ?? ''
         : block?.steps[part.regionId] ?? part.label;
     final code = block?.code;
+    final picture = block?.image;
     return Column(
       children: [
         Expanded(
           child: Fill(
             children: [
               _AiLabel(c.store.pal),
+              if (picture != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.network(
+                    '${c.store.prefs.server}$picture',
+                    semanticLabel: 'Figure from the book',
+                    errorBuilder: (context, error, stack) =>
+                        Text('Could not load the picture', style: txt(15)),
+                  ),
+                ),
               if (part != null) Text(part.label, style: txt(16, weight: 700)),
               Text(words, style: txt(26, weight: 800, height: 1.15)),
               if (code != null) _CodeBox(c.store.pal, code),
@@ -412,8 +475,8 @@ class ListenView extends StatelessWidget {
       label: 'Finish speaking',
       color: ink,
       fg: c.store.pal.paper,
-      size: live ? 110 : 150,
-      iconSize: live ? 52 : 70,
+      size: live ? 72 : 150,
+      iconSize: live ? 34 : 70,
       onTap: c.finishListening,
     );
     return Column(
@@ -426,7 +489,7 @@ class ListenView extends StatelessWidget {
             children: [
               Text("I'm listening", textAlign: TextAlign.center, style: txt(54, weight: 800, height: .95)),
               live
-                  ? VoiceRing(levels: c.levels, size: 110, you: ink, model: ink, child: mic)
+                  ? VoiceRing(levels: c.levels, size: 72, you: ink, model: ink, child: mic)
                   : Pulse(color: ink, child: mic),
               Text(
                 c.live == null

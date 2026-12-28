@@ -145,6 +145,22 @@ def normalize_tts_language(lang):
     return "en-IN"
 
 
+LANGUAGE_NAMES = {"en-IN": "English", "hi-IN": "Hindi", "hi-Latn": "Hinglish"}
+
+
+def reply_language(prefs):
+    """The language set for explanations, as (name for the model, code for the voice)."""
+    tag = prefs.get("explanation_language") or "en-IN"
+    return LANGUAGE_NAMES.get(tag, tag), normalize_tts_language("hi-IN" if tag == "hi-Latn" else tag)
+
+
+def in_language(messages, prefs):
+    """Says the language at the end of the request, where the model heeds it most."""
+    name = reply_language(prefs)[0]
+    messages[-1]["content"] += "\n\nReply in " + name + ", unless this message asks for another language."
+    return messages
+
+
 def parse_tier0_command(text):
     cleaned = text.strip().lower().strip(".!?,;:")
     if cleaned in ("pause", "ruko", "stop"):
@@ -1094,10 +1110,37 @@ class BookNarrator(FrameProcessor):
             remaining=len(anchors) - 1,
         )
         await self.push_frame(
-            LLMMessagesUpdateFrame(messages=messages, run_llm=True),
+            LLMMessagesUpdateFrame(messages=in_language(messages, self.prefs), run_llm=True),
             FrameDirection.DOWNSTREAM,
         )
         return res
+
+    def block_words(self, block_id):
+        """What a block says: the description for a figure or code, else its own text."""
+        for block in self.blocks:
+            if block.get("block_id") == block_id:
+                spec = block.get("diagram_spec") or block.get("code_spec") or {}
+                words = spec.get("zoom0_text") or spec.get("purpose_explanation") or block.get("raw_text")
+                return (words or "").strip()
+        return ""
+
+    async def send_memory(self, kind, text, note):
+        """The app keeps its own Memory list, so it is told what to put there."""
+        if not text:
+            return
+        await self.push_frame(
+            OutputTransportMessageUrgentFrame(
+                message={"type": "memory", "kind": kind, "text": text, "note": note}
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+
+    async def _send_missed(self, anchor, note):
+        # An anchor from another chapter is only known by the line quoted in its prompt.
+        text = self.block_words(anchor.get("block_id")) or (
+            (anchor.get("prompt") or "").split(': "', 1)[-1].rstrip('"')
+        )
+        await self.send_memory("missed", text, note)
 
     async def record_recall_grade(self, anchor_id, mastery):
         res = await self.adapter.update_anchor_mastery(anchor_id, mastery)
@@ -1105,6 +1148,10 @@ class BookNarrator(FrameProcessor):
             return res
         self._recall_graded_this_turn = True
         self._last_recall_answer = ""
+        anchor = next((a for a in self.recall_anchors if a.get("anchor_id") == anchor_id), None)
+        if anchor and mastery != "solid":
+            note = "You only got part of this." if mastery == "shaky" else "You did not get this one."
+            await self._send_missed(anchor, note)
         self.recall_index += 1
         if self.recall_index < len(self.recall_anchors):
             return {
@@ -1182,6 +1229,9 @@ class BookNarrator(FrameProcessor):
         )
 
     async def _exit_recall_to_reading(self):
+        # why: only the first question is surely asked, so only skipping that one counts as missed
+        if self.recall_anchors and self.recall_index == 0 and not self.recall_finished:
+            await self._send_missed(self.recall_anchors[0], "You skipped the question about this.")
         self.recall_anchors = []
         self.recall_index = 0
         self.recall_moment = None
@@ -1488,7 +1538,7 @@ class BookNarrator(FrameProcessor):
                 if cmd == "pause":
                     await self._apply_transport_command("pause")
                     return
-                turn_lang = normalize_tts_language(frame.language)
+                turn_lang = reply_language(self.prefs)[1]
                 self.last_turn_language = turn_lang
                 await self.push_frame(
                     TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=turn_lang)),
@@ -1509,7 +1559,7 @@ class BookNarrator(FrameProcessor):
                         remaining=remaining,
                     )
                     await self.push_frame(
-                        LLMMessagesUpdateFrame(messages=messages, run_llm=True),
+                        LLMMessagesUpdateFrame(messages=in_language(messages, self.prefs), run_llm=True),
                         FrameDirection.DOWNSTREAM,
                     )
                     return
@@ -1602,7 +1652,7 @@ class BookNarrator(FrameProcessor):
                 await self._play_earcon("enter_ai")
 
             await self._set_state("CONVERSING")
-            turn_lang = normalize_tts_language(frame.language)
+            turn_lang = reply_language(self.prefs)[1]
             self.last_user_question = text
             self.last_turn_language = turn_lang
 
@@ -1631,7 +1681,7 @@ class BookNarrator(FrameProcessor):
                 active_block=ctx_block,
             )
             await self.push_frame(
-                LLMMessagesUpdateFrame(messages=messages, run_llm=True),
+                LLMMessagesUpdateFrame(messages=in_language(messages, self.prefs), run_llm=True),
                 FrameDirection.DOWNSTREAM,
             )
             return
@@ -1658,6 +1708,21 @@ class BookNarrator(FrameProcessor):
                             "",
                             "Recall graded: " + mastery,
                             status="ok",
+                        )
+                    if grade_res.get("next_anchor"):
+                        # why: the model introduces the next one only after grading with its tool
+                        messages = build_recall_messages(
+                            self.book_title,
+                            self.chapter_title,
+                            grade_res["next_anchor"],
+                            self.recall_moment or "on_demand",
+                            remaining=grade_res["remaining"] - 1,
+                        )
+                        await self.push_frame(
+                            LLMMessagesUpdateFrame(
+                                messages=in_language(messages, self.prefs), run_llm=True
+                            ),
+                            FrameDirection.DOWNSTREAM,
                         )
                 if self.recall_finished:
                     await self._exit_recall_to_reading()

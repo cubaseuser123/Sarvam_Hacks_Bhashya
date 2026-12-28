@@ -68,6 +68,59 @@ DEMO_BOOKS: dict[str, DemoBook] = {
 }
 
 
+# The words are what Sarvam Vision made of the picture; the boxes are where its parts are drawn.
+ATOMIC_DIAGRAM: DiagramSpecDict = {
+    "status": "ready",
+    "diagram_type": "cycle",
+    "zoom0_text": (
+        "This diagram illustrates the habit loop, a psychological model describing how habits are formed and "
+        "maintained through a repeating sequence of trigger, motivation, action, and satisfaction. Each iteration "
+        "of the cycle makes the behavior more automatic over time."
+    ),
+    "zoom1_steps": [
+        {"step_id": "s1", "region_id": "cue", "bbox": [0.35, 0.127, 0.3, 0.155],
+         "text": "Cue: Your phone buzzes. This is the initial trigger that starts the habit loop."},
+        {"step_id": "s2", "region_id": "craving", "bbox": [0.658, 0.414, 0.3, 0.155],
+         "text": "Craving: You want to know who it is. The cue generates an internal desire or motivation to act."},
+        {"step_id": "s3", "region_id": "response", "bbox": [0.35, 0.7, 0.3, 0.155],
+         "text": "Response: You pick it up and look. The craving drives the actual behavior or action taken."},
+        {"step_id": "s4", "region_id": "reward", "bbox": [0.042, 0.414, 0.3, 0.155],
+         "text": "Reward: Your curiosity is satisfied. The response produces a benefit or satisfaction that reinforces the loop."},
+    ],
+    "regions": [
+        {"region_id": "cue", "label": "1. Cue", "bbox": [0.35, 0.127, 0.3, 0.155]},
+        {"region_id": "craving", "label": "2. Craving", "bbox": [0.658, 0.414, 0.3, 0.155]},
+        {"region_id": "response", "label": "3. Response", "bbox": [0.35, 0.7, 0.3, 0.155]},
+        {"region_id": "reward", "label": "4. Reward", "bbox": [0.042, 0.414, 0.3, 0.155]},
+    ],
+    "unreadable_notes": None,
+}
+
+ATOMIC_PREVIEW = [
+    ("heading", "Chapter 1 · The Surprising Power of Atomic Habits"),
+    ("prose", "This is the public preview of a longer web article about how small habits work."),
+    ("prose", "An atomic habit is a routine so small that it feels almost too easy to matter."),
+    ("prose", "Reading one page, doing two push-ups or filling a water bottle before bed are all examples."),
+    ("heading", "Small gains add up"),
+    ("prose", "If you get one percent better at something each day, the gains stack on top of each other."),
+    ("prose", "After a year of this, you would be about thirty seven times better than when you started."),
+    ("prose", "The same arithmetic works against you when the small daily choice is a poor one."),
+    ("prose", "Results arrive late, so the first weeks of a good habit can feel like nothing is happening."),
+    ("prose", "Think of an ice cube in a cold room that is slowly getting warmer."),
+    ("prose", "Nothing seems to change until the room passes zero degrees, and then the ice begins to melt."),
+    ("heading", "Systems matter more than goals"),
+    ("prose", "A goal names the result you want, while a system is what you actually do each day."),
+    ("prose", "Winners and losers often share the same goal, so the goal alone cannot explain who succeeds."),
+    ("prose", "Improving the system keeps you moving after any single goal has been reached."),
+    ("heading", "The habit loop"),
+    ("prose", "Every habit runs through four stages: a cue, a craving, a response and a reward."),
+    ("figure", "Figure 1 · The habit loop, shown with a buzzing phone."),
+    ("prose", "To build a good habit, make the cue obvious, the craving attractive, the response easy and the reward satisfying."),
+    ("prose", "To break a bad habit, turn each of those around and make it hard to notice and hard to do."),
+    ("prose", "The public preview stops here, and the worked examples sit behind a paywall."),
+]
+
+
 def _ago(now: datetime, *, days: float = 0, hours: float = 0, minutes: float = 0) -> str:
     return (now - timedelta(days=days, hours=hours, minutes=minutes)).isoformat()
 
@@ -614,11 +667,20 @@ def _build_atomic(conn: sqlite3.Connection, now: datetime) -> None:
         updated_at=_ago(now, hours=20),
     )
     books_service.insert_chapter(conn, book_id, 1, "The Surprising Power of Atomic Habits", outline=None)
-    _heading(conn, book_id, 1, "atomic_ch1_b001", "Chapter 1 · The Surprising Power of Atomic Habits")
-    _prose(conn, book_id, 1, "atomic_ch1_b002",
-           "This is the public preview of a longer web article; the full text sits behind a paywall.")
-    _prose(conn, book_id, 1, "atomic_ch1_b003",
-           "Small habits compound over time, but this preview ends before the worked examples begin.")
+    number = 0
+    for kind, text in ATOMIC_PREVIEW:
+        number += 1
+        # why: the server caches audio by block id, so new text must not reuse the old ids
+        block_id = f"atomic_ch1_p{number:03d}"
+        if kind == "figure":
+            books_service.insert_block(
+                conn, book_id=book_id, chapter_idx=1, block_id=block_id, type="diagram", raw_text=text,
+                asset_url="/assets/demo/atomic_ch1_fig1.png", diagram_spec=ATOMIC_DIAGRAM,
+            )
+        elif kind == "heading":
+            _heading(conn, book_id, 1, block_id, text)
+        else:
+            _prose(conn, book_id, 1, block_id, text)
 
     _insert_unresolved(
         conn, item_id="unres_atomic_001", book_id=book_id, chapter_idx=1, block_id=None, kind="paywall",

@@ -45,6 +45,9 @@ class ReaderController extends ChangeNotifier {
   /// Set while the call to the server is down.
   LinkState? link;
 
+  /// Set while the AI has asked about something and waits for the answer.
+  bool asking = false;
+
   /// The figure part being explained.
   Highlighted? highlight;
 
@@ -79,6 +82,21 @@ class ReaderController extends ChangeNotifier {
   }
 
   bool get busy => store.prefs.mode == Mode.busy;
+
+  /// The number of sentences in the chapter, and which one is being read.
+  int get length => text?.blocks.length ?? sentences.length;
+  int get position => text == null ? book.cursor % length : book.cursor.clamp(0, length - 1);
+
+  /// Moves forward or back to another sentence.
+  void seek(int to) {
+    if (link != null || to == position) return;
+    store.moveCursor(book, to);
+    view = ReaderView.read;
+    asking = false;
+    _readSentence();
+    _arm();
+    notifyListeners();
+  }
 
   void _readSentence() {
     final server = live;
@@ -267,6 +285,10 @@ class ReaderController extends ChangeNotifier {
         _onLink(state);
       case Notice(:final message):
         onNotice?.call(message);
+      case Remembered(:final kind, text: final line, :final note):
+        final missed = kind == MemoryKind.missed;
+        store.remember(MemoryItem(kind: kind, text: line, note: note, tag: missed ? 'Check-in' : ''));
+        if (missed) onNotice?.call('Added to Missed');
       case Answered():
         answer = event;
         view = ReaderView.answer;
@@ -297,6 +319,7 @@ class ReaderController extends ChangeNotifier {
 
   /// The server changes what is on screen. An answer stays up until its own timer ends.
   void _onPhase(Phase phase) {
+    asking = phase == Phase.recall;
     switch (phase) {
       case Phase.reading:
         playing = true;
@@ -311,7 +334,9 @@ class ReaderController extends ChangeNotifier {
       case Phase.paused:
         playing = false;
         if (view == ReaderView.listen) view = ReaderView.read;
-      case Phase.followup || Phase.recall:
+      case Phase.recall:
+        if (view == ReaderView.explain || view == ReaderView.listen) view = ReaderView.read;
+      case Phase.followup:
         break;
     }
     _arm();

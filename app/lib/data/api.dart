@@ -12,6 +12,15 @@ String serverAddress(String typed) {
   return text.replaceFirst(RegExp(r'/+$'), '');
 }
 
+/// The server was reached and said no, and [reason] is what it gave for it.
+class Refused implements Exception {
+  const Refused(this.reason);
+  final String reason;
+
+  @override
+  String toString() => 'Refused: $reason';
+}
+
 /// The server's REST calls. Each throws when the server cannot be reached or says no.
 class Api {
   const Api(this.base);
@@ -22,10 +31,18 @@ class Api {
   Uri _uri(String path) => Uri.parse('$base/api$path');
 
   Map<String, dynamic> _read(http.Response response) {
-    if (response.statusCode >= 300) {
-      throw http.ClientException('Server answered ${response.statusCode}', response.request?.url);
-    }
+    if (response.statusCode >= 300) throw Refused(_reason(response));
     return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  static String _reason(http.Response response) {
+    try {
+      final detail = (jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>)['detail'];
+      if (detail is String && detail.isNotEmpty) return detail;
+    } on Object {
+      // Not the server's own reply, such as an error page from in front of it.
+    }
+    return 'The server answered with error ${response.statusCode}';
   }
 
   Future<Map<String, dynamic>> _get(String path) async => _read(await http.get(_uri(path)).timeout(_wait));

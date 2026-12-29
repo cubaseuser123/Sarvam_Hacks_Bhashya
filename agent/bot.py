@@ -14,7 +14,13 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 from agent import get_adapter
-from agent.audio import DEFAULT_VOICE_PACK, resolve_voices
+from agent.audio import (
+    DEFAULT_VOICE_PACK,
+    TTS_TEMPERATURE,
+    ensure_tech_pronunciation_dict,
+    prepare_tech_speech,
+    resolve_voices,
+)
 from agent.narrator import BookNarrator, SYSTEM_PROMPT
 from agent.tools import build_tools_schema, register_voice_tools
 
@@ -22,6 +28,10 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 VOICE_B_SPEAKER = resolve_voices(DEFAULT_VOICE_PACK)[1]
+
+
+async def normalize_tts_text(text, text_type):
+    return prepare_tech_speech(text)
 
 
 async def run_bot(webrtc_connection):
@@ -51,18 +61,29 @@ async def run_bot(webrtc_connection):
             system_instruction=SYSTEM_PROMPT,
         ),
     )
-    tts = SarvamTTSService(
-        api_key=api_key,
-        settings=SarvamTTSService.Settings(
-            model="bulbul:v4-flash",
-            voice=VOICE_B_SPEAKER,
-        ),
-    )
-
     context = LLMContext(tools=build_tools_schema())
     context_aggregator = LLMContextAggregatorPair(context)
     narrator = BookNarrator(adapter=get_adapter(), api_key=api_key, context=context)
     register_voice_tools(llm, narrator)
+
+    dict_id = await ensure_tech_pronunciation_dict(narrator._client)
+    tts_settings = SarvamTTSService.Settings(
+        model="bulbul:v4-flash",
+        voice=VOICE_B_SPEAKER,
+        temperature=TTS_TEMPERATURE,
+    )
+    if dict_id:
+        tts_settings = SarvamTTSService.Settings(
+            model="bulbul:v4-flash",
+            voice=VOICE_B_SPEAKER,
+            temperature=TTS_TEMPERATURE,
+            dict_id=dict_id,
+        )
+    tts = SarvamTTSService(
+        api_key=api_key,
+        settings=tts_settings,
+        text_transforms=[("*", normalize_tts_text)],
+    )
 
     pipeline = Pipeline(
         [

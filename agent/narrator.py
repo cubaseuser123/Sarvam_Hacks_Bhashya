@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 import time
@@ -49,9 +50,11 @@ from agent.audio import (
 from agent.blocks import (
     format_block_context,
     format_code_speech,
+    format_code_walkthrough_steps,
     format_unavailable_speech,
     find_region_label,
     parse_block_command,
+    parse_choice_response,
     speak_cached_block_audio,
 )
 from agent.cache import DEFAULT_CACHE_DIR, prose_cache_path, read_cache, write_cache
@@ -239,6 +242,7 @@ def build_context_system(
     prefs,
     active_block=None,
     reply_lang_name="English",
+    in_choice=False,
 ):
     lines = [
         "Book: " + (book_title or "Unknown"),
@@ -272,6 +276,12 @@ def build_context_system(
     extra_ctx = format_block_context(ctx_block)
     if extra_ctx:
         lines.append(extra_ctx)
+
+    if in_choice:
+        lines.append(
+            "Note: You just offered the listener a step-by-step walkthrough of the current block; "
+            "call diagram_action(walkthrough) or code_action(walkthrough) if they accept."
+        )
 
     lines.append(
         "Default reply language: "
@@ -309,7 +319,7 @@ class BookNarrator(FrameProcessor):
         api_key,
         context,
         followup_seconds=3.0,
-        choice_seconds=2.5,
+        choice_seconds=5.0,
         cache_dir=DEFAULT_CACHE_DIR,
     ):
         super().__init__()
@@ -662,16 +672,39 @@ class BookNarrator(FrameProcessor):
                         "code_purpose",
                         format_code_speech(block, literal=False),
                     )
-                    await self.adapter.update_session_cursor(
-                        self.book_id,
-                        self.chapter_idx,
-                        block["block_id"],
-                        "explained",
+                    if self.mode == "busy":
+                        await self.adapter.update_session_cursor(
+                            self.book_id,
+                            self.chapter_idx,
+                            block["block_id"],
+                            "explained",
+                        )
+                        await self._play_earcon("exit_ai")
+                        await self._set_state("NARRATING_PROSE")
+                        self.current_idx += 1
+                        continue
+
+                    if self.diagram_depth == "zoom1":
+                        await self._play_code_walkthrough_steps(block)
+                        await self.adapter.update_session_cursor(
+                            self.book_id,
+                            self.chapter_idx,
+                            block["block_id"],
+                            "explained",
+                        )
+                        await self._play_earcon("exit_ai")
+                        await self._set_state("NARRATING_PROSE")
+                        self.current_idx += 1
+                        continue
+
+                    await speak_cached_block_audio(
+                        self,
+                        block,
+                        "code_prompt",
+                        "Want a step-by-step code breakdown, or keep reading?",
                     )
-                    await self._play_earcon("exit_ai")
-                    await self._set_state("NARRATING_PROSE")
-                    self.current_idx += 1
-                    continue
+                    await self._start_choice_window(block)
+                    return
 
                 if block_type == "diagram":
                     self.active_diagram_block = block
@@ -908,6 +941,11 @@ class BookNarrator(FrameProcessor):
         await self._set_state("EXPLAINING_BLOCK")
         spec = block.get("diagram_spec") or {}
         steps = spec.get("zoom1_steps") or []
+        if not steps:
+            fallback = spec.get("zoom0_text") or block.get("raw_text") or ""
+            if fallback:
+                await speak_cached_block_audio(self, block, "1_fallback", fallback)
+            return
         for idx in range(len(steps)):
             step = steps[idx]
             region_id = step.get("region_id")
@@ -926,6 +964,105 @@ class BookNarrator(FrameProcessor):
             step_tag = "1_" + str(step.get("step_id") or idx)
             await speak_cached_block_audio(self, block, step_tag, step.get("text") or "")
 
+    async def _ensure_code_walkthrough_steps(self, block):
+        spec = block.get("code_spec") or {}
+        stored = spec.get("walkthrough_steps") or []
+        if stored:
+            return stored
+        raw_code = (spec.get("raw_code") or "").strip()
+        key = str(self.api_key or "").strip()
+        # why: populate Stage-2 code steps lazily for older/seeded blocks lacking precomputed walkthrough_steps
+        if raw_code and key and key != "test_key" and not key.startswith("dummy"):
+            try:
+                prompt = (
+                    "Break this code snippet into 3 to 5 concise plain-English spoken steps in execution order "
+                    "(without code symbols or markdown). Return ONLY a JSON object with key steps (array of strings).\n\n"
+                    + raw_code[:2200]
+                )
+                resp = await self._client.chat.completions(
+                    model="sarvam-105b-conversations",
+                    max_tokens=450,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                raw_reply = (resp.choices[0].message.content or "").strip()
+                start = raw_reply.find("{")
+                if start >= 0:
+                    parsed, _ = json.JSONDecoder().raw_decode(raw_reply, start)
+                    items = parsed.get("steps") or []
+                    clean_steps = []
+                    for item in items:
+                        text = str(item or "").strip()
+                        if text:
+                            clean_steps.append(text)
+                    if clean_steps:
+                        spec["walkthrough_steps"] = clean_steps
+                        return clean_steps
+            except Exception as exc:
+                logger.warning("On-demand code walkthrough generation failed: %s", exc)
+        return format_code_walkthrough_steps(block)
+
+    async def _play_code_walkthrough_steps(self, block):
+        await self._set_state("EXPLAINING_BLOCK")
+        steps = await self._ensure_code_walkthrough_steps(block)
+        for idx in range(len(steps)):
+            await speak_cached_block_audio(self, block, "code_step_" + str(idx), steps[idx])
+
+    async def _run_code_walkthrough(self, block):
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._read_task)
+        self._choice_task = None
+        self._read_task = None
+        self._choice_block = None
+        self._soft_paused = False
+        self._advance_after_turn = False
+        try:
+            await self._play_code_walkthrough_steps(block)
+            await self.adapter.update_session_cursor(
+                self.book_id,
+                self.chapter_idx,
+                block["block_id"],
+                "explained",
+            )
+            await self._play_earcon("exit_ai")
+            self.current_idx = self._find_block_index(block["block_id"]) + 1
+            self._start_prose_loop()
+        except asyncio.CancelledError:
+            return
+        except VoiceUnavailable as exc:
+            await self._voice_failed(exc)
+
+    async def _speak_code_literal_and_advance(self, block):
+        self._cancel_task(self._choice_task)
+        self._cancel_task(self._read_task)
+        self._choice_task = None
+        self._read_task = None
+        self._choice_block = None
+        self._soft_paused = False
+        self._advance_after_turn = False
+        try:
+            await self._set_state("EXPLAINING_BLOCK")
+            await self._play_earcon("enter_ai")
+            await speak_cached_block_audio(
+                self,
+                block,
+                "code_literal",
+                format_code_speech(block, literal=True),
+                translate=False,
+            )
+            await self.adapter.update_session_cursor(
+                self.book_id,
+                self.chapter_idx,
+                block["block_id"],
+                "explained",
+            )
+            await self._play_earcon("exit_ai")
+            self.current_idx = self._find_block_index(block["block_id"]) + 1
+            self._start_prose_loop()
+        except asyncio.CancelledError:
+            return
+        except VoiceUnavailable as exc:
+            await self._voice_failed(exc)
+
     async def _start_choice_window(self, block):
         self._cancel_task(self._choice_task)
         self._choice_block = block
@@ -935,9 +1072,12 @@ class BookNarrator(FrameProcessor):
     async def _choice_timer(self, block):
         try:
             await asyncio.sleep(self.choice_seconds)
+            while self._user_speaking:
+                await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             return
         if self.state == "INVITING_CHOICE":
+            self._choice_block = None
             await self.adapter.update_session_cursor(
                 self.book_id,
                 self.chapter_idx,
@@ -953,7 +1093,9 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._read_task)
         self._choice_task = None
         self._read_task = None
+        self._choice_block = None
         self._soft_paused = False
+        self._advance_after_turn = False
         try:
             await self._play_zoom1_steps(block)
             await self.adapter.update_session_cursor(
@@ -1005,6 +1147,11 @@ class BookNarrator(FrameProcessor):
             await asyncio.sleep(1.5)
         except asyncio.CancelledError:
             return
+        if self._soft_paused and self.state == "INVITING_CHOICE" and self._choice_block:
+            self._soft_paused = False
+            self._cancel_task(self._choice_task)
+            self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+            return
         if self._soft_paused and self.state == "NARRATING_PROSE":
             await self._resume_from_interrupted(play_exit_earcon=False)
 
@@ -1016,12 +1163,14 @@ class BookNarrator(FrameProcessor):
         if self.interrupted_block_id:
             idx = self._find_block_index(self.interrupted_block_id)
             if self._advance_after_turn:
-                # why: when Voice B already translated the current line, resume at the next block instead of repeating it in English
+                # why: after a one-off translation or block Q&A during choice, advance past the block instead of replaying Stage 1
+                blk = self.blocks[idx] if 0 <= idx < len(self.blocks) else {}
+                done_status = "explained" if blk.get("type") in ("diagram", "code") else "read"
                 await self.adapter.update_session_cursor(
                     self.book_id,
                     self.chapter_idx,
                     self.interrupted_block_id,
-                    "read",
+                    done_status,
                 )
                 self.current_idx = min(idx + 1, len(self.blocks))
             else:
@@ -1153,18 +1302,20 @@ class BookNarrator(FrameProcessor):
             self._block_task = asyncio.create_task(self._run_walkthrough(diag_block))
             return True
 
-        if action == "read_literal_code":
-            if not self.last_code_block:
+        if action == "walkthrough_code":
+            code_block = self.find_nearby_block("code", max_distance=2, allow_active_in_chapter=True)
+            if not code_block:
                 return False
             self._cancel_task(self._block_task)
-            self._block_task = asyncio.create_task(
-                self._speak_once_and_resume(
-                    self.last_code_block,
-                    "code_literal",
-                    format_code_speech(self.last_code_block, literal=True),
-                    translate=False,
-                )
-            )
+            self._block_task = asyncio.create_task(self._run_code_walkthrough(code_block))
+            return True
+
+        if action == "read_literal_code":
+            code_block = self.find_nearby_block("code", max_distance=2, allow_active_in_chapter=True) or self.last_code_block
+            if not code_block:
+                return False
+            self._cancel_task(self._block_task)
+            self._block_task = asyncio.create_task(self._speak_code_literal_and_advance(code_block))
             return True
 
         if action == "read_citation":
@@ -1957,7 +2108,11 @@ class BookNarrator(FrameProcessor):
                 return
 
             if not text:
-                if self._soft_paused:
+                if self.state == "INVITING_CHOICE" and self._choice_block:
+                    self._soft_paused = False
+                    self._cancel_task(self._choice_task)
+                    self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+                elif self._soft_paused:
                     await self._resume_from_interrupted(play_exit_earcon=False)
                 elif self.state == "FOLLOWUP_WINDOW":
                     await self._start_followup_window()
@@ -1974,6 +2129,40 @@ class BookNarrator(FrameProcessor):
                 if not res.get("ok"):
                     await self.jump_to_chapter(self.chapter_idx)
                 return
+
+            if self.state == "INVITING_CHOICE" and self._choice_block:
+                choice = parse_choice_response(text)
+                if choice == "accept":
+                    block = self._choice_block
+                    self._choice_block = None
+                    self._soft_paused = False
+                    self._cancel_task(self._block_task)
+                    if block.get("type") == "code":
+                        self._block_task = asyncio.create_task(self._run_code_walkthrough(block))
+                    else:
+                        self._block_task = asyncio.create_task(self._run_walkthrough(block))
+                    return
+                if choice == "read_literal" and self._choice_block.get("type") == "code":
+                    block = self._choice_block
+                    self._choice_block = None
+                    self._soft_paused = False
+                    self._cancel_task(self._block_task)
+                    self._block_task = asyncio.create_task(self._speak_code_literal_and_advance(block))
+                    return
+                if choice == "decline":
+                    block = self._choice_block
+                    self._choice_block = None
+                    self._soft_paused = False
+                    await self.adapter.update_session_cursor(
+                        self.book_id,
+                        self.chapter_idx,
+                        block["block_id"],
+                        "explained",
+                    )
+                    await self._play_earcon("exit_ai")
+                    self.current_idx = self._find_block_index(block["block_id"]) + 1
+                    self._start_prose_loop()
+                    return
 
             cmd = parse_tier0_command(text)
             if self.state == "RECALL_CHECKIN":
@@ -2065,22 +2254,28 @@ class BookNarrator(FrameProcessor):
 
             block_cmd = parse_block_command(text)
             if block_cmd == "walkthrough":
+                cur_type = (
+                    self.blocks[self.current_idx].get("type")
+                    if 0 <= self.current_idx < len(self.blocks)
+                    else None
+                )
+                code_block = self.find_nearby_block("code", max_distance=2, allow_active_in_chapter=True)
                 diag_block = self.find_nearby_block("diagram", max_distance=2, allow_active_in_chapter=True)
+                prefer_code = "code" in text.lower() or cur_type == "code" or (code_block is not None and diag_block is None)
+                if prefer_code and code_block:
+                    self._cancel_task(self._block_task)
+                    self._block_task = asyncio.create_task(self._run_code_walkthrough(code_block))
+                    return
                 if diag_block:
                     self._cancel_task(self._block_task)
                     self._block_task = asyncio.create_task(self._run_walkthrough(diag_block))
                     return
-            if block_cmd == "read_literal" and self.last_code_block:
-                self._cancel_task(self._block_task)
-                self._block_task = asyncio.create_task(
-                    self._speak_once_and_resume(
-                        self.last_code_block,
-                        "code_literal",
-                        format_code_speech(self.last_code_block, literal=True),
-                        translate=False,
-                    )
-                )
-                return
+            if block_cmd == "read_literal":
+                code_block = self.find_nearby_block("code", max_distance=2, allow_active_in_chapter=True) or self.last_code_block
+                if code_block:
+                    self._cancel_task(self._block_task)
+                    self._block_task = asyncio.create_task(self._speak_code_literal_and_advance(code_block))
+                    return
             if block_cmd == "read_citation" and self.last_citation_block:
                 self._cancel_task(self._block_task)
                 self._block_task = asyncio.create_task(
@@ -2103,7 +2298,11 @@ class BookNarrator(FrameProcessor):
             self.prism_calls += 1
             if route.get("action") == "ignore_noise":
                 self.prism_noise_filtered += 1
-                if self._soft_paused:
+                if self.state == "INVITING_CHOICE" and self._choice_block:
+                    self._soft_paused = False
+                    self._cancel_task(self._choice_task)
+                    self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+                elif self._soft_paused:
                     await self._resume_from_interrupted(play_exit_earcon=False)
                 elif self.state == "FOLLOWUP_WINDOW":
                     await self._start_followup_window()
@@ -2114,13 +2313,17 @@ class BookNarrator(FrameProcessor):
                     self.prism_shortcuts += 1
                     return
 
+            in_choice_question = self.state == "INVITING_CHOICE" and self._choice_block is not None
             if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") or self._soft_paused:
                 was_soft_paused = self._soft_paused
                 self._cancel_task(self._read_task)
                 self._cancel_task(self._block_task)
                 self._read_task = None
                 self._block_task = None
-                if not self.interrupted_block_id:
+                if in_choice_question:
+                    self.interrupted_block_id = self._choice_block.get("block_id") or self._current_block_id()
+                    self._choice_block = None
+                elif not self.interrupted_block_id:
                     self.interrupted_block_id = self._current_block_id()
                 self._soft_paused = False
                 # why: avoid flushing enter_ai if prose was already interrupted on speech start
@@ -2133,7 +2336,7 @@ class BookNarrator(FrameProcessor):
             lang_name, turn_lang = reply_language(self.prefs, text)
             self.last_user_question = text
             self.last_turn_language = turn_lang
-            self._advance_after_turn = asks_block_translation(text)
+            self._advance_after_turn = in_choice_question or asks_block_translation(text)
 
             await self.push_frame(
                 TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=turn_lang)),
@@ -2163,6 +2366,7 @@ class BookNarrator(FrameProcessor):
                 self.prefs,
                 active_block=ctx_block,
                 reply_lang_name=lang_name,
+                in_choice=in_choice_question,
             )
             messages = build_context_messages(
                 self.book_title,

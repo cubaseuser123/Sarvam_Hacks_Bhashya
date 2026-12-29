@@ -234,6 +234,7 @@ class DiagramSpec(BaseModel):
 class CodeSpec(BaseModel):
     language: str = Field(min_length=1)
     purpose_explanation: str = Field(min_length=1)
+    walkthrough_steps: list[str] = Field(default_factory=list)
     raw_code: str
 
 

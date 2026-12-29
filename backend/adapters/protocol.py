@@ -43,6 +43,7 @@ class DiagramSpecDict(TypedDict):
 class CodeSpecDict(TypedDict):
     language: str
     purpose_explanation: str
+    walkthrough_steps: NotRequired[list[str]]
     raw_code: str
 
 

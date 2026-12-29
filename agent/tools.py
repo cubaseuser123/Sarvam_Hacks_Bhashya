@@ -228,11 +228,11 @@ def build_tools_schema():
             ),
             FunctionSchema(
                 name="code_action",
-                description="Control a code block: read literal code, explain deeper, or skip.",
+                description="Control a code block: step-by-step walkthrough, read literal code, explain deeper, or skip.",
                 properties={
                     "action": {
                         "type": "string",
-                        "enum": ["read_literal", "deeper", "skip"],
+                        "enum": ["walkthrough", "read_literal", "deeper", "skip"],
                     },
                 },
                 required=["action"],
@@ -636,15 +636,16 @@ def register_voice_tools(llm, narrator):
             return
 
         no_llm = FunctionCallResultProperties(run_llm=False)
+        if action == "walkthrough":
+            narrator._cancel_task(narrator._block_task)
+            narrator._block_task = asyncio.create_task(narrator._run_code_walkthrough(block))
+            await params.result_callback({"ok": True, "action": "walkthrough"}, properties=no_llm)
+            return
+
         if action == "read_literal":
             narrator._cancel_task(narrator._block_task)
             narrator._block_task = asyncio.create_task(
-                narrator._speak_once_and_resume(
-                    block,
-                    "code_literal",
-                    format_code_speech(block, literal=True),
-                    translate=False,
-                )
+                narrator._speak_code_literal_and_advance(block)
             )
             await params.result_callback({"ok": True, "action": "read_literal"}, properties=no_llm)
             return

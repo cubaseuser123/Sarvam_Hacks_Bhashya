@@ -334,12 +334,12 @@ VOICE_PACKS = {
     "male": {
         "default_style": "dramatic",
         "styles": {
-            "dramatic": "shubh_hi_stories_dramatic",
-            "audiobook": "shubh_en_audiobook",
-            "narration": "shubh_en_narration",
-            "gentle": "shubh_en_narration_gentle",
+            "dramatic": "nachiket_hi_devotional",
+            "audiobook": "nachiket_hi_devotional",
+            "narration": "nachiket_hi_devotional",
+            "gentle": "nachiket_hi_devotional",
         },
-        "companion": "ratan_hi_documentary",
+        "companion": "nachiket_hi_devotional",
     },
     "female": {
         "default_style": "stories",
@@ -349,7 +349,7 @@ VOICE_PACKS = {
             "companion": "ishita_enhi_companion",
             "clear": "ishita_en_customer",
         },
-        "companion": "simran_en_sales",
+        "companion": "ishita_en_stories",
     },
 }
 
@@ -534,7 +534,7 @@ def resolve_voices(pack_name, style_name=None):
     voice_a = styles.get(style_name)
     if not voice_a:
         voice_a = styles[pack["default_style"]]
-    return voice_a, pack["companion"]
+    return voice_a, voice_a
 
 
 def _replace_unit(match):

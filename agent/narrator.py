@@ -32,15 +32,20 @@ from pipecat.services.sarvam.tts import SarvamTTSService
 from sarvamai import AsyncSarvamAI
 
 from agent.audio import (
+    AUTO_VOICE_STYLE,
     DEFAULT_VOICE_PACK,
     PITCH_PRESETS,
     SAMPLE_RATE,
+    VOICE_CAST_LABELS,
     VOICE_PACKS,
     VoiceUnavailable,
     chunk_pcm,
+    classify_book_voice_style,
     format_pace_label,
     normalize_pace_preference,
+    normalize_voice_style,
     parse_pace_command,
+    resolve_effective_pitch,
     resolve_pace,
     resolve_pitch,
     resolve_voices,
@@ -341,7 +346,8 @@ class BookNarrator(FrameProcessor):
         self.mode = "normal"
         self.diagram_depth = "zoom0"
         self.voice_pack = DEFAULT_VOICE_PACK
-        self.voice_style = VOICE_PACKS[DEFAULT_VOICE_PACK]["default_style"]
+        self.voice_style = AUTO_VOICE_STYLE
+        self.auto_voice_style = None
         self.voice_pitch = "normal"
         self.pace = 1.0
         self.book_language = "en-IN"
@@ -356,6 +362,7 @@ class BookNarrator(FrameProcessor):
         self.blocks_played = 0
         self.blocks = []
         self.book_title = ""
+        self.book_author = ""
         self.chapter_title = ""
         self.outline = None
         self.prefs = {}
@@ -408,6 +415,29 @@ class BookNarrator(FrameProcessor):
             cache=self._translation_cache,
         )
 
+    def effective_voice_settings(self):
+        voice_a, voice_b = resolve_voices(
+            self.voice_pack,
+            self.voice_style,
+            auto_style=self.auto_voice_style,
+        )
+        pitch_val = resolve_effective_pitch(
+            self.voice_pitch,
+            self.voice_style,
+            auto_style=self.auto_voice_style,
+        )
+        if self.voice_style == AUTO_VOICE_STYLE:
+            eff_style = self.auto_voice_style or VOICE_PACKS[self.voice_pack]["default_style"]
+        else:
+            eff_style = self.voice_style
+        return voice_a, voice_b, pitch_val, eff_style
+
+    def _voice_cast_toast(self, eff_style):
+        label = "Voice cast: " + VOICE_CAST_LABELS.get(eff_style, eff_style.title())
+        if eff_style == "dramatic" and self.voice_pitch == "normal":
+            label += " · Deep"
+        return label
+
     async def _load_prefs(self, book_id):
         pref_res = await self.adapter.get_preferences(book_id)
         if not pref_res.get("ok"):
@@ -424,20 +454,23 @@ class BookNarrator(FrameProcessor):
         pack = self.prefs.get("voice_pack")
         if pack in VOICE_PACKS:
             self.voice_pack = pack
-            self.voice_style = VOICE_PACKS[pack]["default_style"]
-        style = self.prefs.get("voice_style")
-        if style in VOICE_PACKS[self.voice_pack]["styles"]:
-            self.voice_style = style
+        else:
+            self.voice_pack = DEFAULT_VOICE_PACK
+        norm_style = normalize_voice_style(self.prefs.get("voice_style"))
+        if norm_style is not None:
+            self.voice_style = norm_style
+        else:
+            self.voice_style = AUTO_VOICE_STYLE
         pitch = self.prefs.get("voice_pitch")
         if pitch in PITCH_PRESETS:
             self.voice_pitch = pitch
         # why: the pipeline's voice starts as the male companion, so answers need the chosen pack's set
-        _, voice_b = resolve_voices(self.voice_pack, self.voice_style)
+        _, voice_b, pitch_val, _ = self.effective_voice_settings()
         await self.push_frame(
             TTSUpdateSettingsFrame(
                 delta=SarvamTTSService.Settings(
                     voice=voice_b,
-                    pitch=resolve_pitch(self.voice_pitch),
+                    pitch=pitch_val,
                     pace=self.pace,
                     language=tts_language_code(self.reading_language),
                 )
@@ -460,9 +493,12 @@ class BookNarrator(FrameProcessor):
         self._prefetch_task = None
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(timeout=5.0)
+        changed_book = book_id != self.book_id or not self.blocks
         changed_context = book_id != self.book_id or chapter_idx != self.chapter_idx
         self.book_id = book_id
         self.chapter_idx = chapter_idx
+        if changed_book:
+            self.auto_voice_style = None
         res = await self.adapter.get_chapter_blocks(book_id, chapter_idx)
         if not res.get("ok"):
             logger.warning("Failed to load chapter %s/%s: %s", book_id, chapter_idx, res.get("error"))
@@ -474,9 +510,37 @@ class BookNarrator(FrameProcessor):
 
         chap_meta = res.get("chapter") or {}
         self.book_title = book_meta.get("title") or ""
+        self.book_author = book_meta.get("author") or ""
         self.chapter_title = chap_meta.get("title") or ""
         self.outline = res.get("outline")
         self.blocks = res.get("blocks") or []
+
+        if self.auto_voice_style is None and self.blocks:
+            self.auto_voice_style = await classify_book_voice_style(
+                self._client,
+                book_id,
+                title=self.book_title,
+                author=self.book_author,
+                chapter_title=self.chapter_title,
+                blocks=self.blocks,
+                api_key=self.api_key,
+                cache_dir=self.cache_dir,
+            )
+            _, voice_b, pitch_val, eff_style = self.effective_voice_settings()
+            await self.push_frame(
+                TTSUpdateSettingsFrame(
+                    delta=SarvamTTSService.Settings(
+                        voice=voice_b,
+                        pitch=pitch_val,
+                        pace=self.pace,
+                        language=tts_language_code(self.reading_language),
+                    )
+                ),
+                FrameDirection.DOWNSTREAM,
+            )
+            if self.voice_style == AUTO_VOICE_STYLE and changed_book:
+                await emit_action_event(self, "", self._voice_cast_toast(eff_style), status="ok")
+
         self.current_idx = 0 if from_start else self._find_block_index(res.get("last_block_id"))
         self.interrupted_block_id = None
         self.active_diagram_block = None
@@ -836,8 +900,7 @@ class BookNarrator(FrameProcessor):
                 )
 
                 # why: resolve voice, pace, pitch, and reading language per block so mid-chapter changes apply next sentence
-                voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
-                pitch_val = resolve_pitch(self.voice_pitch)
+                voice_a, _, pitch_val, _ = self.effective_voice_settings()
                 source_lang = normalize_language_tag(block.get("language")) or self.book_language or "en-IN"
                 target_lang = self.reading_language or source_lang
                 cache_path = prose_cache_path(
@@ -925,8 +988,7 @@ class BookNarrator(FrameProcessor):
     async def _speak_voice_a(self, text, translate=True):
         if not text or not text.strip():
             return
-        voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
-        pitch_val = resolve_pitch(self.voice_pitch)
+        voice_a, _, pitch_val, _ = self.effective_voice_settings()
         target_lang = self.reading_language or "en-IN"
         if translate:
             spoken_text, tts_lang, _ = await self.prepare_spoken_text(
@@ -1324,8 +1386,7 @@ class BookNarrator(FrameProcessor):
 
     async def _prefetch_ahead(self, start_idx, lookahead=2):
         try:
-            voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
-            pitch_val = resolve_pitch(self.voice_pitch)
+            voice_a, _, pitch_val, _ = self.effective_voice_settings()
             target_lang = self.reading_language
             queued = 0
             for block in self.blocks[start_idx + 1 :]:
@@ -2037,22 +2098,36 @@ class BookNarrator(FrameProcessor):
 
         if msg_type == "set_voice":
             pack = msg.get("pack")
-            style = msg.get("style")
+            raw_style = msg.get("style")
             pitch = msg.get("pitch")
             if pack in VOICE_PACKS:
                 self.voice_pack = pack
-                if style not in VOICE_PACKS[pack]["styles"]:
-                    self.voice_style = VOICE_PACKS[pack]["default_style"]
-            if style in VOICE_PACKS[self.voice_pack]["styles"]:
-                self.voice_style = style
+            norm_style = normalize_voice_style(raw_style)
+            if norm_style is not None:
+                self.voice_style = norm_style
+            elif raw_style is not None:
+                self.voice_style = AUTO_VOICE_STYLE
             if pitch in PITCH_PRESETS:
                 self.voice_pitch = pitch
-            _, voice_b = resolve_voices(self.voice_pack, self.voice_style)
+            if self.voice_style == AUTO_VOICE_STYLE and self.auto_voice_style is None and self.blocks:
+                self.auto_voice_style = await classify_book_voice_style(
+                    self._client,
+                    self.book_id,
+                    title=self.book_title,
+                    author=self.book_author,
+                    chapter_title=self.chapter_title,
+                    blocks=self.blocks,
+                    api_key=self.api_key,
+                    cache_dir=self.cache_dir,
+                )
+            self._cancel_task(self._prefetch_task)
+            self._prefetch_task = None
+            _, voice_b, pitch_val, eff_style = self.effective_voice_settings()
             await self.push_frame(
                 TTSUpdateSettingsFrame(
                     delta=SarvamTTSService.Settings(
                         voice=voice_b,
-                        pitch=resolve_pitch(self.voice_pitch),
+                        pitch=pitch_val,
                     )
                 ),
                 FrameDirection.DOWNSTREAM,
@@ -2069,16 +2144,21 @@ class BookNarrator(FrameProcessor):
                     await self.adapter.set_preference(self.book_id, key_name, key_val, "book")
                 except Exception as exc:
                     logger.warning("set_preference %s failed: %s", key_name, exc)
+            if self.voice_style == AUTO_VOICE_STYLE and self.blocks:
+                await emit_action_event(self, "", self._voice_cast_toast(eff_style), status="ok")
             return
 
         if msg_type == "set_pitch":
             pitch = msg.get("pitch")
             if pitch in PITCH_PRESETS:
+                self._cancel_task(self._prefetch_task)
+                self._prefetch_task = None
                 self.voice_pitch = pitch
                 self.prefs["voice_pitch"] = pitch
+                _, _, pitch_val, _ = self.effective_voice_settings()
                 await self.push_frame(
                     TTSUpdateSettingsFrame(
-                        delta=SarvamTTSService.Settings(pitch=resolve_pitch(pitch))
+                        delta=SarvamTTSService.Settings(pitch=pitch_val)
                     ),
                     FrameDirection.DOWNSTREAM,
                 )

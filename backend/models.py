@@ -146,7 +146,7 @@ PREFERENCE_CHOICES: dict[PreferenceKey, frozenset[str] | None] = {
     PreferenceKey.EXPLANATION_LANGUAGE: None,
     PreferenceKey.VOICE_PACK: frozenset({"male", "female"}),
     PreferenceKey.VOICE_STYLE: frozenset(
-        {"dramatic", "audiobook", "narration", "gentle", "stories", "edtech", "companion", "clear"}
+        {"auto", "dramatic", "story", "clear", "audiobook", "narration", "gentle", "stories", "edtech", "companion"}
     ),
     PreferenceKey.VOICE_PITCH: frozenset({"deep", "normal", "bright"}),
 }
@@ -156,6 +156,7 @@ DEFAULT_PREFERENCES: dict[str, str] = {
     PreferenceKey.MODE.value: "normal",
     PreferenceKey.DIAGRAM_DEPTH.value: "zoom0",
     PreferenceKey.VOICE_PACK.value: "male",
+    PreferenceKey.VOICE_STYLE.value: "auto",
     PreferenceKey.VOICE_PITCH.value: "normal",
 }
 

@@ -349,8 +349,11 @@ def parse_block_command(text):
 async def speak_cached_block_audio(narrator, block, zoom_tag, text, translate=True):
     if not text or not text.strip():
         return
-    _, voice_b = resolve_voices(narrator.voice_pack, narrator.voice_style)
-    pitch_val = resolve_pitch(narrator.voice_pitch)
+    if hasattr(narrator, "effective_voice_settings"):
+        _, voice_b, pitch_val, _ = narrator.effective_voice_settings()
+    else:
+        _, voice_b = resolve_voices(narrator.voice_pack, narrator.voice_style)
+        pitch_val = resolve_pitch(narrator.voice_pitch)
     source_lang = normalize_language_tag(block.get("language")) or "en-IN"
     target_lang = (narrator.reading_language if translate else source_lang) or source_lang
     path = zoom_cache_path(

@@ -83,7 +83,6 @@ _ACCEPT_CHOICE_WORDS = {
     "sure",
     "ok",
     "okay",
-    "please",
     "haan",
     "ha",
     "han",
@@ -314,6 +313,8 @@ def parse_choice_response(text):
     for phrase in _ACCEPT_CHOICE_PHRASES:
         if phrase in norm:
             return "accept"
+    if len(words) == 1 and words[0] == "please":
+        return "accept"
     for word in words:
         if word in _ACCEPT_CHOICE_WORDS:
             return "accept"

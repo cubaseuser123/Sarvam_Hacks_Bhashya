@@ -5,18 +5,18 @@ logger = logging.getLogger(__name__)
 
 # Canonical tag -> (display name, TTS code, Mayura target code, Mayura mode)
 SUPPORTED_LANGUAGES = {
-    "en-IN": ("English", "en-IN", "en-IN", "modern-colloquial"),
-    "hi-IN": ("Hindi", "hi-IN", "hi-IN", "modern-colloquial"),
+    "en-IN": ("English", "en-IN", "en-IN", "classic-colloquial"),
+    "hi-IN": ("Hindi", "hi-IN", "hi-IN", "classic-colloquial"),
     "hi-Latn": ("Hinglish", "hi-IN", "hi-IN", "code-mixed"),
-    "mr-IN": ("Marathi", "mr-IN", "mr-IN", "modern-colloquial"),
-    "ta-IN": ("Tamil", "ta-IN", "ta-IN", "modern-colloquial"),
-    "te-IN": ("Telugu", "te-IN", "te-IN", "modern-colloquial"),
-    "bn-IN": ("Bengali", "bn-IN", "bn-IN", "modern-colloquial"),
-    "kn-IN": ("Kannada", "kn-IN", "kn-IN", "modern-colloquial"),
-    "ml-IN": ("Malayalam", "ml-IN", "ml-IN", "modern-colloquial"),
-    "gu-IN": ("Gujarati", "gu-IN", "gu-IN", "modern-colloquial"),
-    "pa-IN": ("Punjabi", "pa-IN", "pa-IN", "modern-colloquial"),
-    "od-IN": ("Odia", "od-IN", "od-IN", "modern-colloquial"),
+    "mr-IN": ("Marathi", "mr-IN", "mr-IN", "classic-colloquial"),
+    "ta-IN": ("Tamil", "ta-IN", "ta-IN", "classic-colloquial"),
+    "te-IN": ("Telugu", "te-IN", "te-IN", "classic-colloquial"),
+    "bn-IN": ("Bengali", "bn-IN", "bn-IN", "classic-colloquial"),
+    "kn-IN": ("Kannada", "kn-IN", "kn-IN", "classic-colloquial"),
+    "ml-IN": ("Malayalam", "ml-IN", "ml-IN", "classic-colloquial"),
+    "gu-IN": ("Gujarati", "gu-IN", "gu-IN", "classic-colloquial"),
+    "pa-IN": ("Punjabi", "pa-IN", "pa-IN", "classic-colloquial"),
+    "od-IN": ("Odia", "od-IN", "od-IN", "classic-colloquial"),
 }
 
 SUPPORTED_TTS_LANGUAGES = {
@@ -51,15 +51,24 @@ LANGUAGE_ALIASES = {
     "mr-in": "mr-IN",
     "mr": "mr-IN",
     "marathi": "mr-IN",
+    "marati": "mr-IN",
+    "marathee": "mr-IN",
+    "maraathi": "mr-IN",
     "मराठी": "mr-IN",
+    "मराठीत": "mr-IN",
+    "मराठीमध्ये": "mr-IN",
+    "मराठीमधे": "mr-IN",
     "ta-in": "ta-IN",
     "ta": "ta-IN",
     "tamil": "ta-IN",
+    "tamizh": "ta-IN",
+    "thamizh": "ta-IN",
     "தமிழ்": "ta-IN",
     "तमिल": "ta-IN",
     "te-in": "te-IN",
     "te": "te-IN",
     "telugu": "te-IN",
+    "telgu": "te-IN",
     "తెలుగు": "te-IN",
     "तेलुगु": "te-IN",
     "तेलुगू": "te-IN",
@@ -73,21 +82,25 @@ LANGUAGE_ALIASES = {
     "kn-in": "kn-IN",
     "kn": "kn-IN",
     "kannada": "kn-IN",
+    "kannad": "kn-IN",
     "ಕನ್ನಡ": "kn-IN",
     "कन्नड़": "kn-IN",
     "ml-in": "ml-IN",
     "ml": "ml-IN",
     "malayalam": "ml-IN",
+    "malyalam": "ml-IN",
     "മലയാളം": "ml-IN",
     "मलयालम": "ml-IN",
     "gu-in": "gu-IN",
     "gu": "gu-IN",
     "gujarati": "gu-IN",
+    "gujrati": "gu-IN",
     "ગુજરાતી": "gu-IN",
     "गुजराती": "gu-IN",
     "pa-in": "pa-IN",
     "pa": "pa-IN",
     "punjabi": "pa-IN",
+    "panjabi": "pa-IN",
     "ਪੰਜਾਬੀ": "pa-IN",
     "पंजाबी": "pa-IN",
     "od-in": "od-IN",
@@ -95,6 +108,8 @@ LANGUAGE_ALIASES = {
     "or": "od-IN",
     "odia": "od-IN",
     "oriya": "od-IN",
+    "oodia": "od-IN",
+    "udiya": "od-IN",
     "ଓଡ଼ିଆ": "od-IN",
     "ओड़िया": "od-IN",
     "उड़िया": "od-IN",
@@ -158,8 +173,6 @@ _NON_SWITCH_WORDS = {
     "test",
     "search",
     "walkthrough",
-    "diagram",
-    "code",
     "citation",
     "samjhao",
     "samjha",
@@ -202,6 +215,14 @@ _SWITCH_VERBS = {
     "resume",
     "switch",
     "change",
+    "set",
+    "use",
+    "make",
+    "convert",
+    "put",
+    "language",
+    "bhasha",
+    "भाषा",
     "speak",
     "talk",
     "keep",
@@ -214,15 +235,61 @@ _SWITCH_VERBS = {
     "anuvad",
     "anubad",
     "vach",
+    "vacha",
+    "vaach",
+    "waach",
+    "bola",
+    "sanga",
+    "sang",
+    "kara",
     "पढ़ो",
     "पढो",
+    "पढ़िए",
     "बोलो",
+    "बोलिए",
     "सुनाओ",
+    "सुनाइए",
     "अनुवाद",
     "वाच",
+    "वाचा",
+    "सांगा",
+    "बोला",
+    "करा",
+    "बदला",
+    "बदलो",
 }
-_SWITCH_PREPS = {"in", "into", "mein", "me", "madhe", "में", "मे"}
+_SWITCH_PREPS = {"in", "into", "to", "mein", "me", "madhe", "madhye", "में", "मे", "मध्ये", "मधे"}
 _SWITCH_PHRASES = ("go on", "back to", "switch to", "change to")
+_BARE_LANG_FILLER = {
+    "please",
+    "now",
+    "okay",
+    "ok",
+    "only",
+    "language",
+    "bhasha",
+    "भाषा",
+    "in",
+    "into",
+    "to",
+    "mein",
+    "me",
+    "madhe",
+    "madhye",
+    "में",
+    "मे",
+    "मध्ये",
+    "मधे",
+}
+
+
+def _word_is_indic_lang(word):
+    if word.isascii():
+        return False
+    for token, _ in _SPEECH_TOKENS:
+        if not token.isascii() and token in word:
+            return True
+    return False
 
 
 def normalize_language_tag(value):
@@ -355,6 +422,24 @@ def parse_language_switch_command(text):
                 has_cue = True
                 break
     if not has_cue:
+        for word in words:
+            if not word.isascii():
+                for token, _ in _SPEECH_TOKENS:
+                    # why: Indic postpositions attach to the language name (e.g. मराठीमध्ये, मराठीत)
+                    if not token.isascii() and token in word and len(word) > len(token):
+                        has_cue = True
+                        break
+            if has_cue:
+                break
+    if not has_cue and len(words) <= 3:
+        all_bare_lang = True
+        for word in words:
+            if word not in LANGUAGE_ALIASES and word not in _BARE_LANG_FILLER and not _word_is_indic_lang(word):
+                all_bare_lang = False
+                break
+        if all_bare_lang:
+            has_cue = True
+    if not has_cue:
         return None
 
     return (target, step_back)
@@ -443,7 +528,7 @@ async def translate_for_speech(client, text, source_lang="en-IN", target_lang="e
         return (cache[key], tts_language_code(tgt), True)
 
     _, tts_code, mayura_target, mayura_mode = SUPPORTED_LANGUAGES.get(
-        tgt, ("English", "en-IN", "en-IN", "modern-colloquial")
+        tgt, ("English", "en-IN", "en-IN", "classic-colloquial")
     )
     mayura_source = src if src in SUPPORTED_TTS_LANGUAGES else "auto"
     chunks = chunk_text_for_translate(text, limit=900)

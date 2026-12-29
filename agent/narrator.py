@@ -2130,6 +2130,13 @@ class BookNarrator(FrameProcessor):
                     await self.jump_to_chapter(self.chapter_idx)
                 return
 
+            lang_switch = parse_language_switch_command(text)
+            if lang_switch is not None:
+                self._choice_block = None
+                target_lang, step_back = lang_switch
+                await self.switch_reading_language(target_lang, step_back=step_back, resume=True)
+                return
+
             if self.state == "INVITING_CHOICE" and self._choice_block:
                 choice = parse_choice_response(text)
                 if choice == "accept":
@@ -2201,12 +2208,6 @@ class BookNarrator(FrameProcessor):
             cleaned_lower = text.strip().lower().strip(".!?,;:")
             if cleaned_lower in ("test me", "quiz me", "start recall", "recall"):
                 await self.start_recall_session("on_demand", moment="on_demand")
-                return
-
-            lang_switch = parse_language_switch_command(text)
-            if lang_switch is not None:
-                target_lang, step_back = lang_switch
-                await self.switch_reading_language(target_lang, step_back=step_back, resume=True)
                 return
 
             nav_cmd = parse_navigation_command(text)

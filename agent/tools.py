@@ -176,7 +176,11 @@ def build_tools_schema():
                             "mr-IN, ta-IN, te-IN, bn-IN, kn-IN, ml-IN, gu-IN, pa-IN, or od-IN."
                         ),
                     },
-                    "scope": {"type": "string", "enum": ["book", "always"]},
+                    "scope": {
+                        "type": "string",
+                        "enum": ["book", "always"],
+                        "description": "Use 'book' by default; use 'always' only if the listener asks to apply to all books.",
+                    },
                 },
                 required=["key", "value"],
             ),
@@ -431,6 +435,11 @@ def register_voice_tools(llm, narrator):
             return
 
         effective = res.get("effective", value)
+        if scope == "always" and effective != value:
+            # why: a previous book-level override (e.g. hi-IN) would silently mask an 'always' change on this book
+            book_res = await narrator.adapter.set_preference(narrator.book_id, key, value, "book")
+            if book_res.get("ok"):
+                effective = book_res.get("effective", value)
         narrator.prefs[key] = effective
         if key == "pace":
             narrator.pace = resolve_pace(effective)
@@ -446,6 +455,7 @@ def register_voice_tools(llm, narrator):
             narrator.diagram_depth = effective
         elif key == "explanation_language":
             narrator.reading_language = effective
+            narrator._advance_after_turn = False
             narrator._cancel_task(narrator._prefetch_task)
             narrator._prefetch_task = None
             await narrator.push_frame(
@@ -456,11 +466,12 @@ def register_voice_tools(llm, narrator):
             )
 
         await narrator._play_earcon("listening_saved")
-        event_label = (
-            "Pace: " + format_pace_label(narrator.pace)
-            if key == "pace"
-            else "Preference updated: " + key + "=" + str(effective)
-        )
+        if key == "pace":
+            event_label = "Pace: " + format_pace_label(narrator.pace)
+        elif key == "explanation_language":
+            event_label = "Language: " + language_display_name(effective)
+        else:
+            event_label = "Preference updated: " + key + "=" + str(effective)
         await emit_action_event(
             narrator,
             "",
@@ -474,6 +485,14 @@ def register_voice_tools(llm, narrator):
                 "Narration will continue in this language automatically; "
                 "do not read or translate upcoming book text yourself."
             )
+            if narrator.state == "CONVERSING":
+                narrator._choice_block = None
+                await narrator._resume_from_interrupted(play_exit_earcon=False)
+                await params.result_callback(
+                    result_payload,
+                    properties=FunctionCallResultProperties(run_llm=False),
+                )
+                return
         await params.result_callback(result_payload)
 
     async def handle_navigate(params):

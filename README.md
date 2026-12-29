@@ -1,80 +1,82 @@
 # Bhashya
 
-**Read more. Understand more. Remember more.**
+**Track:** Resolution: Read More Books · Sarvam AI Hackathon
 
-Bhashya is a voice-first reading companion for non-fiction and technical books. It reads to you in your language, explains the parts that don't work as audio, lets you ask questions mid-sentence, and helps you remember what you read — all while your hands stay free.
+**The problem:** Everyone wants to read more books, but few find the time and energy to sit down and open one consistently. So for the New Year resolution of reading more books, we built a smart helping hand on your palm, **Bhashya** (`app/` + `backend/` + `agent/`).
+
+**Our solution:** Upload a PDF, EPUB, or web link, and Bhashya finds the right voice for that book and reads the author's prose out loud word-for-word. What sets us apart is how we adapt across fiction, non-fiction, story, and technical material, and how we narrate diagrams, illustrations, and, for developers, code. Since our demo video is capped at two minutes, here is the full breakdown.
 
 ---
 
-## The Problem
+## How We Narrate Diagrams & Code (Our Moat)
 
-Reading long books is hard to fit into a busy day. Audiobooks make it easier to start, but they fall apart on real books:
+Most audio tools skip figures, read box labels randomly, or spell raw Python punctuation out loud. Bhashya acts like a friend sitting next to you: explain the big picture in two plain sentences first, pause to ask if you want the breakdown, and trace the actual flow only when you ask for it.
 
-- Diagrams get skipped or described as a pile of visual details.
-- Code blocks are mangled instead of explained.
-- You can't stop and ask "what does this actually mean?" in your own words or your own language.
-- Even when you finish a chapter, most of it is gone by next week.
+### Diagrams
+- **Drop clutter first:** During ingestion, `clef` (`sarvam-prism` fallback) filters out logos, UI icons, and decorative banners before spending vision tokens. Blurry figures get logged under **Missed** instead of being guessed.
+- **Extract flow, not pixel layout:** Sarvam Document Intelligence extracts PDF/EPUB figures (and our HTML parser reads `<figcaption>` hints), then `glm5.3-flash` / `gemma4` builds a structured `DiagramSpec`: a 2-sentence overview (`zoom0_text`), named `regions` (`[x, y, w, h]`), and ordered `zoom1_steps` covering execution order, side dependencies, branches, and loops.
+- **Two-stage listening + live highlights:** A subtle earcon (`enter_ai`) signals the switch from author prose, Bhashya speaks `zoom0_text`, and opens a 5-second choice window. Say "walk me through" to hear `zoom1_steps` with live WebRTC `highlight_region` overlays (cached as PCM on disk), ask a question right against `DiagramSpec`, or stay quiet to keep reading.
 
-Reading apps help you turn pages. Bhashya helps you understand and remember them.
+### Code
+- **Purpose before syntax:** `sarvam-105b-conversations` turns each snippet into a plain-English `purpose_explanation` plus 3 to 5 execution-order `walkthrough_steps` with no markdown or raw symbols.
+- **Three hands-free choices:** Bhashya explains what the snippet does first and asks whether you want the step-by-step breakdown, raw line-by-line reading ("read literal"), or to continue the chapter.
+- **Readable tech speech:** `prepare_tech_speech` splits `snake_case` / `camelCase`, expands `O(n log n)`, `CI/CD`, and `HTTP/2`, and pairs with a 57-term Sarvam Pronunciation Dictionary (`temperature=0.25`) so Bulbul sounds natural; mid-snippet questions receive the full `CodeSpec` in context.
 
-## The Idea
+Test both flows back-to-back in 60 seconds by importing our live sample page: [https://bhashya-crawler-demo.vercel.app/](https://bhashya-crawler-demo.vercel.app/).
 
-Bhashya keeps the author's words at the centre and adds intelligence only where audio needs help:
+---
 
-1. **Listen** — your book is read aloud word-for-word, with the text following along.
-2. **Pause and ask** — interrupt naturally in your language or a mix of languages; get answers grounded in the book first.
-3. **Understand the hard parts** — diagrams become guided explanations, and code is explained by purpose and flow.
-4. **Save what matters** — keep a passage or diagram with a quick spoken note about why it matters to you.
-5. **Recall it later** — short, conversational check-ins bring back what you saved and asked, without flashcards.
+## What Else It Does
 
-## Features
+- **Dynamic per-book voice casting:** Pick Male or Female once and leave Style on `auto`. Bhashya classifies each book once into `dramatic`, `story`, or `clear` inside your chosen gender pack (`girish_en_devotional`, `nachiket_hi_devotional`, `kalpit_en_edtech` for male; `chandrika_en_stories`, `ishita_en_stories`, `simran_en_sales` for female, plus `deep` pitch on dramatic fiction like *Meluha*).
+- **Live WebRTC barge-in:** Interrupt mid-sentence just by talking (`saaras:v4` VAD, no wake word) for chapter-grounded Q&A or explicit Exa `web_search`. Runs one unified voice per session + short earcons instead of jarring speaker swaps.
+- **11 Indian languages + Hinglish:** Switch mid-sentence ("switch to Marathi", "read in Hindi") across `en-IN`, `hi-IN`, `hi-Latn`, `mr-IN`, `ta-IN`, `te-IN`, `bn-IN`, `kn-IN`, `ml-IN`, `gu-IN`, `pa-IN`, and `od-IN` via Mayura `classic-colloquial` (`code-mixed` for Hinglish).
+- **Voice navigation & real imports:** Jump by passage, section, or "main section" (skips front matter), set `0.5x`-`2.0x` pace, toggle `Normal`/`Busy` mode, strip publishing boilerplate, flag paywalls under **Missed**, and preview cached AI chapter summaries.
+- **Memory & end-of-page quiz:** Tracks `Saved`, `Questions`, and `Missed`. At chapter or page end, offers a spoken quiz (auto-generating 1 to 2 fallback questions even on fresh web pages with zero bookmarks) and grades answers via `sarvam-prism` (`solid`, `shaky`, `revisit`).
+- **Flutter Android app (`app/`, v1.0.1):** Animated splash screen, Peacock/Royal light & dark themes, pre-listen chapter picker, streak calendar, swipeable Memory deck, standalone voice quiz, and live WebRTC audio ring.
 
-- **Verbatim voice reading** — prose is read as written, in the book's original language, at your pace.
-- **Diagram walkthroughs** — figures are explained as a mental model first, then walked through step by step with visual focus.
-- **Code, explained simply** — code blocks are described by what they do and how they flow, with literal code available only when you ask for it.
-- **Ask while you listen** — interrupt with a question or a request; answers come from the book first, and clearly say when outside help is being used.
-- **Memory anchors** — every saved passage, saved diagram, and question becomes a memory anchor tied to that spot in the book.
-- **Light recall moments** — a quick recap when you resume, an "explain it back" check at the end of a chapter, and an on-demand quiz whenever you want one.
-- **Mastery tracking** — each check-in marks what you know as *solid*, *shaky*, or *revisit*, so your review time goes where it is needed.
-- **Flexible listening** — choose your reading pace, switch between Normal and Busy modes, control how much diagram detail you get, and pick the language explanations are given in.
-- **A library that fits real reading** — bring PDFs, EPUBs, or public web articles, or start from a demo book. Each book shows its progress and whether it is complete, partial, or preview-only.
+---
 
-## Screens at a Glance
+## Sarvam Products Used
 
-| Screen | What it is for |
-| :--- | :--- |
-| **Library & Import** | All your books in one place. Add a file or a link, see progress, completeness, and jump straight back into reading. |
-| **Live Reader** | The main listening experience: highlighted text, inline diagrams and code, and quick access to ask, save, or change settings. |
-| **Memory** | Everything you saved and asked, plus the recall check-ins and light mastery tracking. |
-| **Activity** | A simple timeline of what you have read, saved, asked, and changed. |
+| Product / Model | Where Used | Role |
+| :--- | :--- | :--- |
+| **Saaras v4** (`saaras:v4`) | `agent/bot.py` | Streaming STT with VAD barge-in and per-chapter technical keyterms. |
+| **Bulbul v4 Flash** (`bulbul:v4-flash`) | `agent/bot.py`, `agent/audio.py` | Expressive TTS (`temperature=0.25`) across 6 speakers + 57-term `en-IN` / `hi-IN` pronunciation dict. |
+| **Sarvam 105B** (`sarvam-105b-conversations`) | `agent/`, `backend/` | Grounded Q&A (9 tools), code walkthroughs, chapter summaries, and 1-shot book voice casting. |
+| **Mayura** (`mayura:v1`) | `agent/translate.py` | Translation across 10 regional languages (`classic-colloquial`) and Hinglish (`code-mixed`). |
+| **Sarvam Prism** (`sarvam-prism` `/v2/systemone`) | `agent/prism.py`, `backend/` | VAD noise filtering, Tier-1 command shortcuts, recall mastery grading, and diagram fallback gating. |
+| **Document Intelligence + Vision / Clef** (`clef`, `glm5.3-flash`, `gemma4`) | `backend/services/sarvam_ingestion.py` | PDF/EPUB extraction, logo/icon filtering, and `DiagramSpec` generation with region boxes. |
 
-## A Short Reading Session
+```text
+Flutter App / Web Client  <-- SmallWebRTC + REST -->  FastAPI + SQLite (backend/)
+  -> Pipecat (agent/bot.py): Saaras v4 -> BookNarrator [Regex | Prism | 105B + 9 tools]
+                                       -> Mayura v1 + prepare_tech_speech + Bulbul v4 Flash + PCM Cache
+```
 
-1. Open a book and press play. The prose reads aloud while the current sentence stays highlighted.
-2. The reader reaches a diagram. The narration shifts to a plain-language explanation and walks through the figure piece by piece.
-3. You interrupt: *"Wait, explain that step simply."* Bhashya answers in your language and then continues where it left off.
-4. You save the diagram with a spoken note: *"useful for system design."*
-5. Later, during a recall check-in, Bhashya brings that diagram back and asks you to explain it in your own words.
+---
 
-## Principles
+## How to Run It
 
-- **Keep the author's voice.** Prose is read as written, not paraphrased.
-- **Add value only where audio falls short.** Diagrams, code, questions, and recall get the extra intelligence.
-- **Hands-free first.** Every important action should be doable by voice.
-- **Language should never be a barrier.** Read, ask, and review in the language you think in.
-- **Remembering matters as much as reading.** Saving is only useful if it leads to recall.
+**No API keys or passwords are in this repo.** Configuration loads from `.env` (gitignored; see [.env.example](.env.example)).
 
-## Good Fit For
+```bash
+git clone https://github.com/cubaseuser123/Sarvam_Hacks_Bhashya.git && cd Sarvam_Hacks_Bhashya
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate   |   Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env            # add SARVAM_API_KEY (EXA_API_KEY optional for web search)
 
-- Commuters, walkers, cooks, and anyone who reads while doing something else.
-- Lifelong learners working through non-fiction and technical books.
-- Students and professionals who want to retain ideas, not just finish chapters.
-- Readers who think in one language and read in another.
+python -m backend.smoke         # runs 122 offline checks on a temp SQLite DB (zero API keys needed)
+uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
 
-## Project Status
+- Open `agent/test_client.html` in a browser to test a live voice session against `http://127.0.0.1:8000`, or import `https://bhashya-crawler-demo.vercel.app/` via the app / API.
+- **Flutter Android app (`app/`):** `cd app && flutter pub get && flutter build apk --release --dart-define=SERVER_URL=http://YOUR_SERVER_IP:8000` (omit `--dart-define` for offline sample mode).
 
-Bhashya is an early-stage hackathon prototype built for the Sarvam Hackathon. It is under active development, and features are evolving quickly.
-
-## License
-
-This project is shared for learning and demonstration. Add a license here before distributing or reusing it.
+```text
+agent/              Pipecat SmallWebRTC voice pipeline, BookNarrator, 9 tools, PCM cache, browser test client
+backend/            FastAPI server, SQLite schema/demos, Sarvam Vision/HTML ingestion, chapter summaries
+app/                Flutter Android client (v1.0.1+2)
+.github/workflows/  CI smoke checks + zero-SSH AWS SSM deploy on push to main
+```

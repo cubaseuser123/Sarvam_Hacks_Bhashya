@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
 import '../theme.dart';
@@ -97,8 +98,15 @@ class _SeekBarState extends State<_SeekBar> {
     final at = chapters.indexWhere((e) => e.$1 == c.text?.index);
     final many = chapters.length > 1 && at >= 0;
     final shown = (_drag ?? c.position.toDouble()).round();
-    final section = marks.where((m) => m.$1 <= shown).lastOrNull?.$2;
-    final name = section ?? c.text?.title ?? '';
+    final here = marks.where((m) => m.$1 <= shown).lastOrNull;
+    final name = here?.$2 ?? c.text?.title ?? '';
+    // A long chapter moves the knob less than a pixel a sentence, so the count is spelled out.
+    final start = here?.$1 ?? 0;
+    final end = marks.where((m) => m.$1 > shown).firstOrNull?.$1 ?? c.length;
+    final count = marks.isEmpty
+        ? 'Sentence ${shown + 1} of ${c.length}'
+        : '${shown - start + 1} of ${end - start} in this section · '
+              '${(shown + 1) * 100 ~/ c.length}% of chapter';
 
     Widget arrow(IconData icon, String label, int to) {
       final there = to >= 0 && to < chapters.length;
@@ -158,6 +166,7 @@ class _SeekBarState extends State<_SeekBar> {
               },
             ),
           ),
+        if (c.text != null && last >= 1) Text(count, style: txt(12, weight: 600)),
       ],
     );
   }
@@ -501,30 +510,24 @@ class ExplainView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = c.store.pal.ink;
-    final block = c.block;
-    final figure = block?.type == 'diagram';
     final part = c.highlight;
+    // A walkthrough asked for aloud can start from a sentence beside the figure.
+    final block = c.block?.type == 'code' && part == null ? c.block : c.figure ?? c.block;
+    final figure = block?.type == 'diagram';
     final words = part == null
         ? block?.explanation ?? block?.text ?? ''
         : block?.steps[part.regionId] ?? part.label;
     final code = block?.code;
-    final picture = block?.image;
     return Column(
       children: [
         Expanded(
           child: Fill(
             children: [
               _AiLabel(c.store.pal),
-              if (picture != null)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.network(
-                    '${c.store.prefs.server}$picture',
-                    semanticLabel: 'Figure from the book',
-                    errorBuilder: (context, error, stack) =>
-                        Text('Could not load the picture', style: txt(15)),
-                  ),
-                ),
+              if (block?.image != null)
+                _Picture(c, block!)
+              else if (figure)
+                Text('This book has no picture for this figure.', style: txt(15, weight: 700)),
               if (part != null) Text(part.label, style: txt(16, weight: 700)),
               Text(words, style: txt(26, weight: 800, height: 1.15)),
               if (code != null) _CodeBox(c.store.pal, code),
@@ -547,6 +550,35 @@ class ExplainView extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A figure's picture on a white card, as book diagrams are often dark lines on nothing.
+class _Picture extends StatelessWidget {
+  const _Picture(this.c, this.block);
+  final ReaderController c;
+  final Block block;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(20),
+    child: ColoredBox(
+      color: Colors.white,
+      child: ConstrainedBox(
+        // Leaves room for the words about it.
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .38),
+        child: Image.network(
+          '${c.store.prefs.server}${block.image}',
+          width: double.infinity,
+          fit: BoxFit.contain,
+          semanticLabel: 'Figure from the book',
+          errorBuilder: (context, error, stack) => Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('Could not load the picture', style: txt(15, color: Colors.black)),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Code as written, scrolling sideways when it is wide.
@@ -607,6 +639,7 @@ class ListenView extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: txt(54, weight: 800, height: .95),
               ),
+              if (c.figure case final figure? when figure.image != null) _Picture(c, figure),
               live
                   ? VoiceRing(levels: c.levels, size: 72, you: ink, model: ink, child: mic)
                   : Pulse(color: ink, child: mic),
@@ -649,6 +682,7 @@ class AnswerView extends StatelessWidget {
             spacing: 16,
             children: [
               Text('“${answer.question}”', style: txt(32, weight: 800, height: 1.1)),
+              if (c.figure case final figure? when figure.image != null) _Picture(c, figure),
               Text(answer.answer, style: txt(22)),
               Row(
                 spacing: 10,

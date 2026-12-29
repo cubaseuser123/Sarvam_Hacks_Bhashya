@@ -69,8 +69,23 @@ class Moved extends VoiceEvent {
 
 /// One part of a figure is being explained.
 class Highlighted extends VoiceEvent {
-  const Highlighted(this.regionId, this.label);
+  const Highlighted(this.regionId, this.label, [this.blockId]);
   final String regionId, label;
+
+  /// The figure the part belongs to.
+  final String? blockId;
+}
+
+/// The question the server has just asked about a saved line.
+class QuizAsked extends VoiceEvent {
+  const QuizAsked(this.id, this.question);
+  final String id, question;
+}
+
+/// The reading language was changed by voice, as a tag such as hi-IN.
+class LanguageSet extends VoiceEvent {
+  const LanguageSet(this.tag, this.message);
+  final String tag, message;
 }
 
 /// How well a quiz answer showed the line was understood.

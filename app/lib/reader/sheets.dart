@@ -160,6 +160,18 @@ class SettingsForm extends StatelessWidget {
           choice('Save for', {'This book': false, 'Always': true}, p.saveAlways, (p, v) => p.saveAlways = v),
           choice('Mode', {'Normal': Mode.normal, 'Busy': Mode.busy}, p.mode, (p, v) => p.mode = v),
           _SpeedSlider(store: store, onChanged: onChanged),
+          // Translation is the server's work, so there is nothing to choose without one.
+          if (store.api != null)
+            choice(
+              'Language',
+              // Hinglish is asked for aloud; it has a button only while it is the one in use.
+              {
+                for (final MapEntry(:key, :value) in languages.entries)
+                  if (value != 'hi-Latn' || p.language == value) key: value,
+              },
+              p.language,
+              (p, v) => p.language = v,
+            ),
           choice(
             'Diagrams',
             {'Overview': Depth.zoom0, 'Step by step': Depth.zoom1},

@@ -15,6 +15,9 @@ enum MemoryKind { saved, question, missed }
 /// The colour sets on offer; the first is the default.
 enum Colours { peacock, royal }
 
+/// The reading languages on offer, by name. A saved tag outside these was chosen by voice.
+const languages = {'English': 'en-IN', 'Hindi': 'hi-IN', 'Marathi': 'mr-IN', 'Hinglish': 'hi-Latn'};
+
 /// The server's voices: the styles of each pack, its default first.
 const voiceStyles = {
   'male': ['dramatic', 'audiobook', 'narration', 'gentle'],
@@ -231,7 +234,7 @@ class Prefs {
   double speed = 1;
   Depth depth = Depth.zoom0;
 
-  /// en-IN, hi-IN or hi-Latn (Hinglish).
+  /// One of [languages].
   String language = 'en-IN';
 
   /// The server's address. Empty means the sample books, with no sound.

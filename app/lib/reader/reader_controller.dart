@@ -66,6 +66,22 @@ class ReaderController extends ChangeNotifier {
     return blocks[book.cursor.clamp(0, blocks.length - 1)];
   }
 
+  /// The figure being talked about: the one whose part is lit, else one at or beside
+  /// where the book is, which is what the server answers questions from.
+  Block? get figure {
+    final blocks = text?.blocks;
+    if (blocks == null) return null;
+    if (highlight?.blockId case final id?) {
+      final lit = text!.indexOf(id);
+      if (lit >= 0) return blocks[lit];
+    }
+    for (final off in const [0, -1, 1, -2, 2]) {
+      final i = position + off;
+      if (i >= 0 && i < blocks.length && blocks[i].type == 'diagram') return blocks[i];
+    }
+    return null;
+  }
+
   /// Set by the screen: with a screen reader on, an answer stays until it is left.
   bool screenReader = false;
 
@@ -290,6 +306,12 @@ class ReaderController extends ChangeNotifier {
         _onMoved(blockId, chapter, unreadable);
       case Highlighted():
         highlight = event;
+      case LanguageSet(:final tag, :final message):
+        store.updatePrefs((p) => p.language = tag);
+        onNotice?.call(message);
+      // Only the quiz screen asks questions.
+      case QuizAsked():
+        return;
       // Only the quiz screen asks for grades.
       case QuizGraded():
         return;

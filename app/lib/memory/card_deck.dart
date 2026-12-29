@@ -5,15 +5,18 @@ import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
+import '../icons.dart';
 import '../theme.dart';
+import '../widgets.dart';
 import 'slate.dart';
 
 /// A stack of slates. Swipe the top one left, right or up and it slides away to
 /// the bottom; tap it to read all of it.
 class CardDeck extends StatefulWidget {
-  const CardDeck({super.key, required this.items, required this.pal});
+  const CardDeck({super.key, required this.items, required this.pal, required this.onDelete});
   final List<MemoryItem> items;
   final Palette pal;
+  final ValueChanged<MemoryItem> onDelete;
 
   @override
   State<CardDeck> createState() => _CardDeckState();
@@ -96,20 +99,55 @@ class _CardDeckState extends State<CardDeck> with SingleTickerProviderStateMixin
         pageBuilder: (context, _, _) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 40),
-            child: Hero(
-              tag: item,
-              child: Material(
-                type: MaterialType.transparency,
-                child: GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Slate(item: item, color: color, ink: pal.on(color), full: true),
+            child: Column(
+              spacing: 16,
+              children: [
+                Expanded(
+                  child: Hero(
+                    tag: item,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: Slate(item: item, color: color, ink: pal.on(color), full: true),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                Btn.pill(
+                  'Delete card',
+                  icon: Ph.trash,
+                  color: pal.panel,
+                  fg: pal.ink,
+                  onTap: () => _delete(context, item),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// Asks first, as there is no way to bring a card back.
+  Future<void> _delete(BuildContext card, MemoryItem item) async {
+    final pal = widget.pal;
+    final delete = widget.onDelete;
+    final sure = await showDialog<bool>(
+      context: card,
+      builder: (dialog) => AppDialog(
+        pal: pal,
+        title: 'Delete this card?',
+        body: const Text('It cannot be brought back.'),
+        actions: [
+          Btn.pill('Cancel', color: pal.soft, fg: pal.ink, onTap: () => Navigator.pop(dialog, false)),
+          Btn.pill('Delete', color: pal.a, fg: pal.on(pal.a), onTap: () => Navigator.pop(dialog, true)),
+        ],
+      ),
+    );
+    if (sure != true || !card.mounted) return;
+    Navigator.pop(card);
+    delete(item);
   }
 
   void _release(MemoryItem item, Color color, Offset velocity, Size room) {

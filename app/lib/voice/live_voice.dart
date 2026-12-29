@@ -9,6 +9,16 @@ import '../data/api.dart';
 import '../data/models.dart';
 import 'voice.dart';
 
+String _languageName(String tag) => languages.entries.where((e) => e.value == tag).firstOrNull?.key ?? tag;
+
+/// The language a server notice says reading has moved to, or null if it is about something else.
+String? _languageIn(String label) {
+  for (final MapEntry(key: name, value: tag) in languages.entries) {
+    if (label == 'Language: $name' || label == 'Preference updated: explanation_language=$tag') return tag;
+  }
+  return null;
+}
+
 /// A message from the server's data channel, or null if the app has no use for it.
 VoiceEvent? parseServerMessage(String text) {
   try {
@@ -25,7 +35,13 @@ VoiceEvent? parseServerMessage(String text) {
           unreadable: j['status'] == 'unavailable',
         );
       case 'highlight_region':
-        return Highlighted(j['region_id'] as String? ?? '', j['label'] as String? ?? '');
+        return Highlighted(
+          j['region_id'] as String? ?? '',
+          j['label'] as String? ?? '',
+          j['block_id'] as String?,
+        );
+      case 'quiz_question':
+        return QuizAsked(j['id'] as String, j['text'] as String);
       case 'qa_banner':
         final web = j['source'] != 'book';
         return Answered(
@@ -43,7 +59,9 @@ VoiceEvent? parseServerMessage(String text) {
       case 'error_notice':
         return Notice(j['message'] as String);
       case 'action_event':
-        return Notice(j['label'] as String);
+        final label = j['label'] as String;
+        final tag = _languageIn(label);
+        return tag == null ? Notice(label) : LanguageSet(tag, 'Language: ${_languageName(tag)}');
     }
   } on Object {
     // A message in an unexpected shape is not worth stopping the book for.
@@ -69,7 +87,7 @@ double _loudness(double level) => ((sqrt(level) - .1) / .45).clamp(0.0, 1.0);
 /// Live audio with the server over WebRTC: the mic goes up, the book comes back,
 /// and a data channel carries the commands and what is being read.
 class LiveVoice implements LiveSession {
-  LiveVoice(this._api, this._bookId, this._prefs) {
+  LiveVoice(this._api, this._bookId, this._prefs) : _language = _prefs.language {
     _start();
   }
 
@@ -77,6 +95,9 @@ class LiveVoice implements LiveSession {
 
   /// The store's own settings, so a new call gets them as they are by then.
   final Prefs _prefs;
+
+  /// The reading language the server was last known to use.
+  String _language;
 
   /// How long to wait before each new try, about half a minute in all.
   static const _retryAfter = [1, 2, 4, 8, 8, 8];
@@ -155,7 +176,10 @@ class LiveVoice implements LiveSession {
   /// One try at a call. True once its data channel is open.
   Future<bool> _connect() async {
     try {
-      if (_bookId case final book?) await _api.savePrefs(book, _prefs);
+      if (_bookId case final book?) {
+        await _api.savePrefs(book, _prefs);
+        _language = _prefs.language;
+      }
       if (_closed) return false;
       // STUN finds the phone's public address, needed once the server is not on the same network.
       final peer = await createPeerConnection({
@@ -201,6 +225,7 @@ class LiveVoice implements LiveSession {
         final event = parseServerMessage(message.text);
         if (event == null) return;
         if (event case PhaseChanged(:final phase)) _phase = phase;
+        if (event case LanguageSet(:final tag)) _language = tag;
         _emit(event);
       };
 
@@ -342,6 +367,11 @@ class LiveVoice implements LiveSession {
     _send({'type': 'set_mode', 'mode': p.mode.name});
     _send({'type': 'set_pace', 'pace': p.speed});
     _send({'type': 'set_voice', 'pack': p.voicePack, 'style': p.voiceStyle, 'pitch': p.voicePitch});
+    // Only on a change: the server restarts the sentence to take it up.
+    if (p.language != _language) {
+      _language = p.language;
+      _send({'type': 'set_language', 'language': p.language});
+    }
   }
 
   @override

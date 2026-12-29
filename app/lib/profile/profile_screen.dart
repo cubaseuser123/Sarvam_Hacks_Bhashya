@@ -7,6 +7,7 @@ import '../icons.dart';
 import '../reader/sheets.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'streak_screen.dart';
 
 /// The round button at the top right that opens [ProfileScreen].
 class ProfileButton extends StatelessWidget {
@@ -25,24 +26,27 @@ class ProfileButton extends StatelessWidget {
     );
     final now = DateTime.now();
     final days = store.streak.on(now);
-    if (days == 0) return button;
     return Row(
       mainAxisSize: MainAxisSize.min,
-      spacing: 10,
+      spacing: 6,
       children: [
-        Semantics(
+        Btn(
+          radius: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          fg: store.pal.ink,
           label: 'Reading streak: $days ${days == 1 ? 'day' : 'days'}',
-          child: ExcludeSemantics(
-            // Faded until today's five minutes are in.
-            child: Opacity(
-              opacity: store.streak.doneOn(now) ? 1 : .45,
-              child: Row(
-                spacing: 2,
-                children: [
-                  const Icon(Ph.fire, size: 26, color: Color(0xFFF2762E)),
-                  Text('$days', style: txt(18, weight: 800, color: store.pal.ink)),
-                ],
-              ),
+          onTap: () =>
+              Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StreakScreen(store: store))),
+          // Faded until today's five minutes are in.
+          child: Opacity(
+            opacity: store.streak.doneOn(now) ? 1 : .45,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 2,
+              children: [
+                const Icon(Ph.fire, size: 26, color: flame),
+                Text('$days', style: txt(18, weight: 800, color: store.pal.ink)),
+              ],
             ),
           ),
         ),

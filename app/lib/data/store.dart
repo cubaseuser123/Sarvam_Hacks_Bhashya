@@ -27,6 +27,16 @@ class AppStore extends ChangeNotifier {
   String? _lastBookId;
 
   static Future<AppStore> load() async {
+    final store = await _read();
+    // The calendar of streak days starts here.
+    if (store.streak.first.isEmpty) {
+      store.streak.first = Streak.key(DateTime.now());
+      store._save();
+    }
+    return store;
+  }
+
+  static Future<AppStore> _read() async {
     final store = AppStore._(SharedPreferencesAsync());
     String? raw;
     try {
@@ -154,6 +164,12 @@ class AppStore extends ChangeNotifier {
   void remember(MemoryItem item) {
     if (memory.any((m) => m.kind == item.kind && m.text == item.text)) return;
     memory.insert(0, item);
+    _changed();
+  }
+
+  /// Deletes a card from Memory.
+  void forget(MemoryItem item) {
+    memory.remove(item);
     _changed();
   }
 

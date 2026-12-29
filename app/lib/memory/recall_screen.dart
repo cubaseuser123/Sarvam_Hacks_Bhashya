@@ -44,6 +44,9 @@ class _RecallScreenState extends State<RecallScreen> {
   bool _answered = false;
   Mastery? _grade;
 
+  /// What the server has asked about this line, once it has.
+  String? _asked;
+
   /// Set while the call to the server is down.
   LinkState? _link;
   final _levels = ValueNotifier<Levels?>(null);
@@ -85,6 +88,8 @@ class _RecallScreenState extends State<RecallScreen> {
           _grade = mastery;
           _answered = true;
         });
+      case QuizAsked(:final id, :final question) when id == '$_at':
+        setState(() => _asked = question);
       case Levels():
         _levels.value = event;
       case Link(:final state):
@@ -106,6 +111,7 @@ class _RecallScreenState extends State<RecallScreen> {
       _at++;
       _answered = false;
       _grade = null;
+      _asked = null;
     });
     _ask();
   }
@@ -171,11 +177,12 @@ class _RecallScreenState extends State<RecallScreen> {
             main: MainAxisAlignment.center,
             spacing: 20,
             children: [
+              Text('You saved “${_items[_at].text}”', style: txt(20)),
               Text(
-                'You saved “${_items[_at].text}” Tell me what it means.',
-                style: txt(34, weight: 600, height: 1.14),
+                _asked ?? (live ? 'Listen for the question.' : 'What does it mean to you?'),
+                style: txt(30, weight: 600, height: 1.14),
               ),
-              Text(live ? 'Listen, then answer out loud.' : 'In your own words.', style: txt(16)),
+              Text(live ? 'Answer out loud.' : 'In your own words.', style: txt(16)),
               if (live && !last)
                 Btn.pill(
                   'Skip this one',

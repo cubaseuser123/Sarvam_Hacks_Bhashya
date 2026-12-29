@@ -50,7 +50,7 @@ class MemoryScreen extends StatelessWidget {
                   final short = box.maxHeight < 640 * MediaQuery.textScalerOf(context).scale(1);
                   final deck = items.isEmpty
                       ? Center(child: Text('Nothing here yet.', style: txt(20)))
-                      : CardDeck(key: ValueKey(kind), items: items, pal: pal);
+                      : CardDeck(key: ValueKey(kind), items: items, pal: pal, onDelete: store.forget);
                   final page = Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

@@ -15,10 +15,13 @@ enum MemoryKind { saved, question, missed }
 /// The colour sets on offer; the first is the default.
 enum Colours { peacock, royal }
 
+/// The reading languages on offer, by name. A saved tag outside these was chosen by voice.
+const languages = {'English': 'en-IN', 'Hindi': 'hi-IN', 'Marathi': 'mr-IN', 'Hinglish': 'hi-Latn'};
+
 /// The server's voices: the styles of each pack, its default first.
 const voiceStyles = {
-  'male': ['dramatic', 'audiobook', 'narration', 'gentle'],
-  'female': ['stories', 'edtech', 'companion', 'clear'],
+  'male': ['auto', 'dramatic', 'story', 'clear'],
+  'female': ['auto', 'dramatic', 'story', 'clear'],
 };
 
 /// One piece of a chapter from the server: a sentence, a heading, a figure or a code sample.
@@ -31,8 +34,12 @@ class Block {
     this.code,
     this.image,
     this.steps = const {},
+    this.seen = false,
   });
   final String id, type, text;
+
+  /// The server has read, explained or skipped it.
+  final bool seen;
 
   /// What the AI says about a figure or code sample.
   final String? explanation, code;
@@ -53,6 +60,7 @@ class Block {
       explanation: (figure?['zoom0_text'] ?? code?['purpose_explanation']) as String?,
       code: code?['raw_code'] as String?,
       image: j['asset_url'] as String?,
+      seen: (j['block_status'] as String? ?? 'unread') != 'unread',
       steps: {
         for (final s in (figure?['zoom1_steps'] as List? ?? const []).cast<Map<String, dynamic>>())
           s['region_id'] as String: s['text'] as String,
@@ -79,7 +87,14 @@ class ChapterText {
   final String? lastBlockId;
 
   int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
+
+  /// The same chapter, to be opened at another block.
+  ChapterText from(String? blockId) =>
+      ChapterText(index: index, title: title, blocks: blocks, chapters: chapters, lastBlockId: blockId);
 }
+
+/// One line and a few sentences about a chapter or a part of it, as the server writes them.
+typedef Summary = ({String short, String long});
 
 /// The server's reason for a failed import is a raw error; this is what it means to a reader.
 String importProblem(String raw) {
@@ -231,14 +246,14 @@ class Prefs {
   double speed = 1;
   Depth depth = Depth.zoom0;
 
-  /// en-IN, hi-IN or hi-Latn (Hinglish).
+  /// One of [languages].
   String language = 'en-IN';
 
   /// The server's address. Empty means the sample books, with no sound.
   String server = builtServer;
 
   String voicePack = 'male';
-  String voiceStyle = 'dramatic';
+  String voiceStyle = 'auto';
   String voicePitch = 'normal';
 
   Map<String, Object> toJson() => {
@@ -274,6 +289,7 @@ class Prefs {
     // A built-in address wins, or an old typed one would stick with no way to change it.
     ..server = builtServer.isNotEmpty ? builtServer : j['server'] as String? ?? ''
     ..voicePack = j['voice_pack'] as String? ?? 'male'
-    ..voiceStyle = j['voice_style'] as String? ?? 'dramatic'
+    // A style saved by an earlier build may no longer exist.
+    ..voiceStyle = voiceStyles['male']!.contains(j['voice_style']) ? j['voice_style'] as String : 'auto'
     ..voicePitch = j['voice_pitch'] as String? ?? 'normal';
 }

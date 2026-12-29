@@ -6,6 +6,7 @@ import 'data/store.dart';
 import 'home/home_screen.dart';
 import 'library/library_screen.dart';
 import 'memory/memory_screen.dart';
+import 'reader/chapters_screen.dart';
 import 'reader/reader_screen.dart';
 import 'theme.dart';
 import 'voice/demo_voice.dart';
@@ -117,8 +118,23 @@ class _HomeState extends State<Home> {
     }
     if (!mounted) return;
     store.openBook(book);
+    // A server book shows what is in it first; a sample has nothing to choose from.
+    if (text == null) return _read(book, null);
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ChaptersScreen(store: store, book: book, text: text!, play: _read),
+      ),
+    );
+    // Picks up the server's record of how far the book got.
+    if (mounted) await _sync();
+  }
+
+  /// Opens the reader, and returns when it is closed.
+  Future<void> _read(Book book, ChapterText? text) async {
+    final store = widget.store;
     // Made here, once: the route builder can run again. The only place an adapter is chosen.
-    final VoiceSession voice = text == null ? DemoVoice() : LiveVoice(server!, book.id, store.prefs);
+    final VoiceSession voice = text == null ? DemoVoice() : LiveVoice(store.api!, book.id, store.prefs);
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
@@ -128,14 +144,13 @@ class _HomeState extends State<Home> {
           text: text,
           voice: voice,
           openMissed: () {
+            Navigator.popUntil(context, (route) => route.isFirst);
             setState(() => _kind = MemoryKind.missed);
             _pages.jumpToPage(2);
           },
         ),
       ),
     );
-    // Picks up the server's record of how far the book got.
-    if (text != null && mounted) await _sync();
   }
 
   @override

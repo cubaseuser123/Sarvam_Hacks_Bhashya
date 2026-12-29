@@ -139,9 +139,16 @@ STATE_TO_CLIENT = {
 
 
 QUIZ_ASK = (
-    "Ask the listener, in one short sentence, to say what this saved line means in their own words. "
-    "Do not ask for anything the line does not say, and do not explain it yourself."
+    "Ask the listener one short question that checks whether they understood this saved line. Choose "
+    "what to ask from what the line says, such as why, how, what it means or what follows from it. "
+    "Do not give the answer away, do not ask for anything the line does not say, and say only the question."
 )
+
+# The user turn that asks for a question, which marks the model's reply to it as the question.
+QUIZ_PROMPT = "Ask the quiz question."
+
+# Silence after partial words before the book goes on without a final transcript.
+STALL_SECONDS = 6.0
 
 # why: asking to hear the question again must not be graded as the answer
 # ponytail: a phrase list, so unusual wordings are still graded; classify with prism if that bites
@@ -984,6 +991,10 @@ class BookNarrator(FrameProcessor):
             return
         except VoiceUnavailable as exc:
             await self._voice_failed(exc)
+        except Exception:
+            # why: a dead read task that reports nothing looks to the listener like a frozen player
+            logger.exception("Reading stopped at block %s of %s", self.current_idx, self.book_id)
+            await self._voice_failed(VoiceUnavailable("read_failed"))
 
     async def _speak_voice_a(self, text, translate=True):
         if not text or not text.strip():
@@ -1311,9 +1322,9 @@ class BookNarrator(FrameProcessor):
         self._empty_resume_task = None
         await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
 
-    async def _auto_resume_if_silent(self):
+    async def _auto_resume_if_silent(self, wait=1.5):
         try:
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(wait)
         except asyncio.CancelledError:
             return
         if self._soft_paused and self.state == "INVITING_CHOICE" and self._choice_block:
@@ -1326,7 +1337,7 @@ class BookNarrator(FrameProcessor):
             self._cancel_task(self._choice_task)
             self._choice_task = asyncio.create_task(self._chapter_end_timer())
             return
-        if self._soft_paused and self.state == "NARRATING_PROSE":
+        if self._soft_paused and self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK"):
             await self._resume_from_interrupted(play_exit_earcon=False)
 
     async def _resume_from_interrupted(self, play_exit_earcon=False):
@@ -2008,9 +2019,12 @@ class BookNarrator(FrameProcessor):
     async def _answer_quiz(self, answer):
         # why: graded before replying, so the spoken feedback cannot praise a wrong answer
         item = self.quiz
+        asked = item.get("question") or self._asked_question()
         mastery = await grade_recall_answer(
             self.api_key,
-            'Explain in your own words: "' + item["text"] + '"',
+            'Question "' + asked + '" about the saved line: "' + item["text"] + '"'
+            if asked
+            else 'Explain in your own words: "' + item["text"] + '"',
             answer,
             http_client=self._http_client,
         )
@@ -2023,12 +2037,22 @@ class BookNarrator(FrameProcessor):
             FrameDirection.DOWNSTREAM,
         )
         await self._quiz_turn(
-            QUIZ_FEEDBACK.get(mastery, QUIZ_FEEDBACK["shaky"])
+            (f"You asked: {asked}\n" if asked else "")
+            + QUIZ_FEEDBACK.get(mastery, QUIZ_FEEDBACK["shaky"])
             + " Speak to the listener as 'you', in at most two short sentences. Do not ask another question.",
             user_text=answer,
         )
 
-    async def _quiz_turn(self, instruction, user_text="Ask the quiz question."):
+    def _asked_question(self):
+        """What the model just asked, or "" while there is nothing to report."""
+        msgs = self.context.get_messages()
+        if len(msgs) < 2 or msgs[-2].get("content") != QUIZ_PROMPT or msgs[-1].get("role") != "assistant":
+            return ""
+        return self._latest_assistant_reply()
+
+    async def _quiz_turn(self, instruction, user_text=QUIZ_PROMPT):
+        # why: an earlier turn's reply must not be taken for this one's question
+        self.context.set_messages([])
         await self.push_frame(
             TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language="en-IN")),
             FrameDirection.DOWNSTREAM,
@@ -2351,6 +2375,9 @@ class BookNarrator(FrameProcessor):
 
         if isinstance(frame, InterimTranscriptionFrame):
             self._cancel_task(self._empty_resume_task)
+            # why: partial words with no final transcript would leave the book paused for good
+            if self._soft_paused:
+                self._empty_resume_task = asyncio.create_task(self._auto_resume_if_silent(STALL_SECONDS))
             return
 
         if isinstance(frame, TranscriptionFrame):
@@ -2366,7 +2393,12 @@ class BookNarrator(FrameProcessor):
                 # One answer per question; anything said after it is not graded again.
                 if text and not self.quiz.get("answered"):
                     if asks_again(text):
-                        await self._quiz_turn(QUIZ_ASK)
+                        asked = self.quiz.get("question")
+                        await self._quiz_turn(
+                            "Say this question again, word for word, and nothing else: " + asked
+                            if asked
+                            else QUIZ_ASK
+                        )
                     else:
                         self.quiz["answered"] = True
                         await self._answer_quiz(text)
@@ -2682,6 +2714,16 @@ class BookNarrator(FrameProcessor):
             return
 
         if isinstance(frame, BotStoppedSpeakingFrame):
+            if self.quiz and not self.quiz.get("answered"):
+                asked = self._asked_question()
+                if asked:
+                    self.quiz["question"] = asked
+                    await self.push_frame(
+                        OutputTransportMessageUrgentFrame(
+                            message={"type": "quiz_question", "id": self.quiz["id"], "text": asked}
+                        ),
+                        FrameDirection.DOWNSTREAM,
+                    )
             if self.state == "RECALL_CHECKIN":
                 if self._last_recall_answer and not self._recall_graded_this_turn and self.recall_anchors:
                     idx = min(self.recall_index, len(self.recall_anchors) - 1)

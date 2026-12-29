@@ -782,8 +782,8 @@ def normalize_diagram_spec(raw, fallback_text="", low_confidence=False):
             }
         )
 
-    if status == "ready" and not zoom1_steps and fallback_text:
-        sents = split_sentences(fallback_text)
+    if status == "ready" and not zoom1_steps and (fallback_text or zoom0_text):
+        sents = split_sentences(fallback_text or zoom0_text)
         for idx in range(min(4, len(sents))):
             rid = "r" + str(idx + 1)
             zoom1_steps.append(
@@ -815,10 +815,18 @@ def normalize_code_spec(raw, raw_code, lang_hint="text"):
     purpose = str(data.get("purpose_explanation") or "").strip()
     if not purpose:
         purpose = "Code listing in " + language + " showing an implementation step from the book."
+    raw_steps = data.get("walkthrough_steps") or []
+    walkthrough_steps = []
+    if isinstance(raw_steps, list):
+        for step in raw_steps:
+            cleaned_step = str(step or "").strip()
+            if cleaned_step:
+                walkthrough_steps.append(cleaned_step)
     code_text = str(raw_code or "").strip() or "# empty code block"
     spec_dict = {
         "language": language,
         "purpose_explanation": purpose,
+        "walkthrough_steps": walkthrough_steps,
         "raw_code": code_text,
     }
     return CodeSpec.model_validate(spec_dict).model_dump(mode="json")
@@ -850,13 +858,15 @@ async def build_diagram_spec(
         hints_block = ("\n\n" + "\n".join(hint_lines)) if hint_lines else ""
 
         vision_prompt = (
-            "You are explaining a technical diagram to a listener who cannot see the page. "
+            "You are explaining a technical diagram in two stages to a listener who cannot see the page. "
             "Inspect the image directly and return ONLY valid JSON matching DiagramSpec.\n"
             "Rules:\n"
-            "1. zoom0_text: 2 plain spoken sentences stating what system or concept this diagram shows and its overall end-to-end flow. "
-            "Never mention pixel coordinates or spatial directions like top-left or box on the right.\n"
-            "2. zoom1_steps: 4 to 10 concise spoken steps ordered along the causal execution or data flow from start to end. "
-            "Use exact readable component labels and explicitly name side dependencies, decision branches (both outcomes), and feedback loops.\n"
+            "1. zoom0_text (Stage 1 Overview): Strictly 1 to 2 crisp spoken sentences giving ONLY the high-level big picture: "
+            "what system or concept this diagram shows and its overall input-to-output purpose. "
+            "Do NOT enumerate every box or branch here; save that detail for zoom1_steps. Never mention pixel coordinates or layout directions.\n"
+            "2. zoom1_steps (Stage 2 Walkthrough): 4 to 8 natural spoken steps ordered strictly along the execution or data flow from start to end. "
+            "Name every readable component label explicitly, explain what happens at each step in plain speech with no arrows or markdown, "
+            "and explicitly call out side dependencies, decision branches (both outcomes), and feedback loops.\n"
             "3. regions: every labeled node or component in the diagram ([{region_id, label}]).\n"
             "4. diagram_type must be one of: pipeline, layered_arch, chart, cycle, matrix, other.\n"
             "5. Set status to \"ready\" whenever the main components and flow are readable from the image. "
@@ -912,12 +922,12 @@ async def build_diagram_spec(
         )
 
     prompt = (
-        "Convert this technical diagram description into strict JSON matching DiagramSpec.\n"
+        "Convert this technical diagram description into strict JSON matching DiagramSpec for two-stage audio explanation.\n"
         "Follow these 4 rules:\n"
-        "1. Start with purpose in 1-2 plain sentences in zoom0_text; never mention pixel coordinates "
-        "or spatial directions like top-left or box on the right.\n"
-        "2. Order zoom1_steps along the causal execution or data flow from input to output.\n"
-        "3. Explicitly call out side dependencies, decision branches, and feedback loops.\n"
+        "1. zoom0_text (Stage 1 Overview): Strictly 1 to 2 plain spoken sentences giving ONLY the high-level purpose and end-to-end idea; "
+        "save step-by-step details for zoom1_steps and never mention pixel coordinates or layout directions.\n"
+        "2. zoom1_steps (Stage 2 Walkthrough): 4 to 8 natural spoken steps ordered strictly along the causal execution or data flow from input to output.\n"
+        "3. Explicitly name component labels, side dependencies, decision branches (both outcomes), and feedback loops in plain speech with no arrows or markdown.\n"
         "4. Set status to \"ready\" unless the description explicitly states key labels are illegible; "
         "never guess unreadable labels.\n"
         "Return ONLY valid JSON with keys: status, diagram_type "
@@ -943,22 +953,46 @@ async def build_diagram_spec(
 async def build_code_spec(client, raw_code, lang_hint="text"):
     cleaned = (raw_code or "").strip()
     prompt = (
-        "Explain this code snippet concisely in 1-2 plain sentences (what its purpose is, key operations, "
-        "and what it returns or changes). Return ONLY valid JSON with keys: language, purpose_explanation.\n\n"
+        "You are explaining a code snippet in two stages to a listener without a screen. "
+        "Return ONLY valid JSON with keys: language, purpose_explanation, walkthrough_steps.\n"
+        "Rules:\n"
+        "1. purpose_explanation (Stage 1 Overview): 2 plain spoken sentences stating what the code accomplishes, "
+        "what inputs it takes, and what it returns or updates. Never use raw code syntax or markdown.\n"
+        "2. walkthrough_steps (Stage 2 Walkthrough): JSON list of 3 to 6 concise plain-English spoken steps "
+        "tracing the code logic in execution order (setup or checks, loops and branches, edge cases, return or side effect), "
+        "written for listening aloud without code symbols.\n\n"
         + cleaned[:2500]
     )
     try:
         resp = await client.chat.completions(
             model="sarvam-105b-conversations",
-            max_tokens=250,
+            max_tokens=900,
             messages=[{"role": "user", "content": prompt}],
         )
         content = resp.choices[0].message.content
-        parsed = json.loads(_strip_code_fences(content))
+        parsed = _extract_json_object(content)
         return normalize_code_spec(parsed, cleaned, lang_hint=lang_hint)
     except Exception as exc:
         logger.warning("build_code_spec LLM fallback: %s", exc)
         return normalize_code_spec({}, cleaned, lang_hint=lang_hint)
+
+
+def _extract_code_lang_from_attrs(attrs):
+    for k, v in attrs:
+        kl = k.lower()
+        val = (v or "").strip()
+        if not val:
+            continue
+        if kl == "data-lang":
+            return val.lower()
+        if kl == "class":
+            for part in val.split():
+                pl = part.lower()
+                if pl.startswith("language-"):
+                    return pl[9:] or "text"
+                if pl.startswith("lang-"):
+                    return pl[5:] or "text"
+    return ""
 
 
 class _HtmlBlockParser(HTMLParser):
@@ -969,6 +1003,8 @@ class _HtmlBlockParser(HTMLParser):
         self._skip_depth = 0
         self._cur_tag = None
         self._buf = []
+        self._in_pre = False
+        self._code_lang = "text"
 
     def handle_starttag(self, tag, attrs):
         tag_l = tag.lower()
@@ -978,20 +1014,33 @@ class _HtmlBlockParser(HTMLParser):
         if self._skip_depth > 0:
             return
         if tag_l == "img":
+            self._flush()
+            self._cur_tag = None
             src = ""
             alt = ""
             for k, v in attrs:
-                if k.lower() == "src" and v:
+                kl = k.lower()
+                if kl == "src" and v:
                     src = v.strip()
-                elif k.lower() == "alt" and v:
+                elif kl == "data-src" and v and not src:
+                    src = v.strip()
+                elif kl == "alt" and v:
                     alt = v.strip()
             if src:
                 self.items.append({"kind": "diagram", "img_src": src, "vision_text": alt, "confidence": 1.0})
             return
-        if tag_l in ("h1", "h2", "h3", "h4", "p", "li", "blockquote", "pre"):
+        if tag_l == "code" and self._in_pre:
+            lang = _extract_code_lang_from_attrs(attrs)
+            if lang:
+                self._code_lang = lang
+            return
+        if tag_l in ("h1", "h2", "h3", "h4", "p", "li", "blockquote", "pre", "figcaption"):
             self._flush()
             self._cur_tag = tag_l
             self._buf = []
+            if tag_l == "pre":
+                self._in_pre = True
+                self._code_lang = _extract_code_lang_from_attrs(attrs) or "text"
 
     def handle_endtag(self, tag):
         tag_l = tag.lower()
@@ -1018,13 +1067,22 @@ class _HtmlBlockParser(HTMLParser):
         self._buf = []
         if self._cur_tag == "pre":
             code_text = raw.strip()
+            lang = self._code_lang or "text"
+            self._in_pre = False
+            self._code_lang = "text"
             if code_text:
-                self.items.append({"kind": "code", "text": code_text, "language": "text"})
+                self.items.append({"kind": "code", "text": code_text, "language": lang})
             return
         cleaned = re.sub(r"\s+", " ", raw).strip()
         if not cleaned:
             return
         self.text_parts.append(cleaned)
+        if self._cur_tag == "figcaption":
+            if self.items and self.items[-1].get("kind") == "diagram" and not self.items[-1].get("caption_hint"):
+                self.items[-1]["caption_hint"] = cleaned
+            else:
+                self.items.append({"kind": "paragraph", "text": cleaned})
+            return
         if self._cur_tag in ("h1", "h2", "h3", "h4"):
             self.items.append({"kind": "heading", "text": cleaned})
         else:

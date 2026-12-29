@@ -13,6 +13,7 @@ INTENT_CRITERIA = {
     "repeat": "repeat the last sentence or read it again (e.g. repeat, phir se padho, dobara bolo)",
     "skip": "skip the current sentence, diagram, or section (e.g. skip, aage badho, next)",
     "walkthrough_diagram": "walk through the diagram step by step (e.g. walkthrough, diagram step by step samjhao)",
+    "walkthrough_code": "walk through the code block step by step (e.g. code breakdown, explain the code step by step, walk me through the code)",
     "read_literal_code": "read the raw literal code line by line (e.g. read literal code, exact code padho)",
     "read_citation": "read the citation or reference (e.g. read citation, reference padho)",
     "toggle_busy_mode": "switch busy mode on or off (e.g. busy mode on, turn off busy mode, busy mode chalu karo)",

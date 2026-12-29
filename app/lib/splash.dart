@@ -16,6 +16,10 @@ class Splash extends StatefulWidget {
   final Palette pal;
   final Widget child;
 
+  /// Whether the splash still hides [context]. Whoever asks is told when it has gone.
+  static bool covers(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Cover>()?.up ?? false;
+
   @override
   State<Splash> createState() => _SplashState();
 }
@@ -41,7 +45,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
     final girl = widget.prefs.voicePack == 'female';
     return Stack(
       children: [
-        widget.child,
+        _Cover(up: !_gone, child: widget.child),
         if (!_gone)
           AnimatedOpacity(
             opacity: _showing ? 1 : 0,
@@ -104,6 +108,14 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
       ],
     );
   }
+}
+
+class _Cover extends InheritedWidget {
+  const _Cover({required this.up, required super.child});
+  final bool up;
+
+  @override
+  bool updateShouldNotify(_Cover old) => old.up != up;
 }
 
 class _Rise extends StatelessWidget {

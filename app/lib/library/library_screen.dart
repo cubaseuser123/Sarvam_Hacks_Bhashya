@@ -117,7 +117,7 @@ class BookCover extends StatelessWidget {
   }
 }
 
-/// Shown on Home and Library when there is no book at all.
+/// Shown on Library when there is no book at all.
 class EmptyLibrary extends StatelessWidget {
   const EmptyLibrary({super.key, required this.store, required this.openBook});
   final AppStore store;

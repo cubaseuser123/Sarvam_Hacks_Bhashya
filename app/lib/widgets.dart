@@ -355,10 +355,13 @@ class LinkBanner extends StatelessWidget {
 
 /// Bottom "Home / Library / Memory" switch.
 class HomeTabs extends StatelessWidget {
-  const HomeTabs({super.key, required this.pal, required this.index, required this.onTab});
+  const HomeTabs({super.key, required this.pal, required this.index, required this.onTab, this.keys});
   final Palette pal;
   final int index;
   final ValueChanged<int> onTab;
+
+  /// Marks each tab for the tour.
+  final List<Key>? keys;
 
   @override
   Widget build(BuildContext context) {
@@ -389,6 +392,7 @@ class HomeTabs extends StatelessWidget {
                   child: Semantics(
                     selected: i == index,
                     child: Btn(
+                      key: keys?[i],
                       onTap: () => onTab(i),
                       height: 52,
                       padding: const EdgeInsets.symmetric(horizontal: 4),

@@ -6,15 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
+import '../library/add_sheet.dart';
 import '../library/library_screen.dart';
+import '../mascot.dart';
 import '../profile/profile_screen.dart';
+import '../splash.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
 /// Where the opening animation is: sliding the play button, loading the shelf below, or done.
 enum _LoadPhase { card, skeleton, ready }
 
-/// The front screen: a greeting, the book in hand, and what was read before it.
+/// The front screen: a greeting, what can be said aloud, the book in hand, and what was read before it.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -23,6 +26,9 @@ class HomeScreen extends StatefulWidget {
     required this.onLibrary,
     this.intro = false,
     this.onIntroDone,
+    this.streakKey,
+    this.unfold = false,
+    this.onUnfolded,
   });
   final AppStore store;
   final ValueChanged<Book> openBook;
@@ -31,6 +37,13 @@ class HomeScreen extends StatefulWidget {
   /// Plays the opening animation once, when the app is launched.
   final bool intro;
   final VoidCallback? onIntroDone;
+
+  /// Marks the streak badge for the tour.
+  final Key? streakKey;
+
+  /// The voice guide has yet to open out, this launch.
+  final bool unfold;
+  final VoidCallback? onUnfolded;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -47,8 +60,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
-    _started = true;
     final run = widget.intro && widget.store.current != null && !MediaQuery.disableAnimationsOf(context);
+    // Behind the splash nobody would see it; this is called again when the splash has gone.
+    if (run && Splash.covers(context)) {
+      _phase = _LoadPhase.card;
+      return;
+    }
+    _started = true;
     // Marked straight away, so leaving and returning to Home does not replay the intro.
     widget.onIntroDone?.call();
     if (!run) {
@@ -86,7 +104,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final store = widget.store;
     final current = store.current;
-    if (current == null) return EmptyLibrary(store: store, openBook: widget.openBook);
     final pal = store.pal;
     // Books already started, apart from the one in hand.
     final previous = [
@@ -112,46 +129,58 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   child: Row(
                     children: [
                       Expanded(child: Text('Bhashya', style: txt(32, weight: 800))),
-                      ProfileButton(store: store),
+                      ProfileButton(store: store, streakKey: widget.streakKey),
                     ],
                   ),
                 ),
-                const SizedBox(height: 40),
+                const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 6,
-                    children: [
-                      Semantics(
-                        button: true,
-                        label: 'Hello ${store.prefs.name}, open profile',
-                        // Otherwise the text is read out a second time.
-                        excludeSemantics: true,
-                        onTap: _openProfile,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _openProfile,
-                          child: Text.rich(
+                  child: Semantics(
+                    button: true,
+                    label: 'Hello ${store.prefs.name}, open profile',
+                    // Otherwise the text is read out a second time.
+                    excludeSemantics: true,
+                    onTap: _openProfile,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _openProfile,
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            const TextSpan(text: 'Hello '),
                             TextSpan(
-                              children: [
-                                const TextSpan(text: 'Hello '),
-                                TextSpan(
-                                  text: store.prefs.name,
-                                  style: TextStyle(color: pal.a),
-                                ),
-                              ],
+                              text: store.prefs.name,
+                              style: TextStyle(color: pal.a),
                             ),
-                            style: txt(40, weight: 800, height: 1.05, spacing: -.8),
-                          ),
+                          ],
                         ),
+                        style: txt(40, weight: 800, height: 1.05, spacing: -.8),
                       ),
-                      Text('Pick up where you left off?', style: txt(18)),
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                _resume(context, current),
+                const SizedBox(height: 8),
+                _voiceGuide(pal),
+                const SizedBox(height: 24),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    current == null ? 'Nothing to read yet' : 'Pick up where you left off',
+                    style: txt(20, weight: 800),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (current == null)
+                  Btn.cta(
+                    'Add a book',
+                    icon: Ph.plus,
+                    color: pal.a,
+                    fg: pal.on(pal.a),
+                    onTap: () => showAddSheet(context, store, widget.openBook),
+                  )
+                else
+                  _resume(context, current),
                 if (previous.isNotEmpty && _phase != _LoadPhase.card) ...[
                   const SizedBox(height: 28),
                   Padding(
@@ -179,6 +208,98 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ),
         ),
       ),
+    );
+  }
+
+  /// What can be said while a book plays, sorted by what it does. Each line works as written.
+  Widget _voiceGuide(Palette pal) {
+    Widget group(IconData icon, String title, Color color, List<String> phrases) => MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Row(
+              spacing: 6,
+              children: [
+                Icon(icon, size: 15, color: pal.ink),
+                Text(title, style: txt(14, weight: 800)),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final phrase in phrases)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+                    child: Text('“$phrase”', style: txt(13, weight: 600, color: pal.on(color))),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Talk to Bhashya', style: txt(19, weight: 800, height: 1.2)),
+                    Text('While a book plays, just say', style: txt(13)),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Mascot(widget.store, MascotPose.listening, width: 50),
+            ),
+          ],
+        ),
+        _Unfold(
+          due: widget.unfold,
+          // The tour is pointing at the page: wait until it is over.
+          held: !widget.store.prefs.toured,
+          onOpen: widget.onUnfolded,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: pal.edge, width: 2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                group(Ph.skip, 'Move around', pal.c, [
+                  'Next',
+                  'Go back',
+                  'Skip this section',
+                  'Go to chapter 3',
+                ]),
+                group(Ph.mic, 'Ask', pal.e, [
+                  'What does that mean?',
+                  'Sum this up',
+                  'Search the web',
+                  'Quiz me',
+                ]),
+                group(Ph.sliders, 'Change', pal.d, ['Slower', 'Faster', 'Speak in Hindi', 'Save this']),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -297,6 +418,72 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ),
     );
   }
+}
+
+/// Grows [child] out of its top left corner, like a window brought back from minimised.
+class _Unfold extends StatefulWidget {
+  const _Unfold({required this.due, required this.held, required this.onOpen, required this.child});
+
+  /// Not played yet this launch.
+  final bool due;
+
+  /// Stands at full size and waits.
+  final bool held;
+  final VoidCallback? onOpen;
+  final Widget child;
+
+  @override
+  State<_Unfold> createState() => _UnfoldState();
+}
+
+class _UnfoldState extends State<_Unfold> with SingleTickerProviderStateMixin {
+  late final _open = AnimationController(vsync: this, duration: const Duration(milliseconds: 600), value: 1);
+
+  /// A short pause while the page settles, then fast out of the corner and gently to rest.
+  static const _curve = Interval(.2, 1, curve: Cubic(.23, 1, .32, 1));
+  var _opened = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _maybeOpen();
+  }
+
+  @override
+  void didUpdateWidget(_Unfold old) {
+    super.didUpdateWidget(old);
+    _maybeOpen();
+  }
+
+  void _maybeOpen() {
+    if (_opened || !widget.due || widget.held || MediaQuery.disableAnimationsOf(context)) return;
+    if (Splash.covers(context)) {
+      _open.value = 0;
+      return;
+    }
+    _opened = true;
+    widget.onOpen?.call();
+    _open.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _open.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _open,
+    child: widget.child,
+    builder: (context, child) {
+      final t = _curve.transform(_open.value);
+      return Opacity(
+        opacity: (t * 2.5).clamp(0, 1),
+        child: Transform.scale(scale: .12 + .88 * t, alignment: Alignment.topLeft, child: child),
+      );
+    },
+  );
 }
 
 /// Clips the progress bar to the first [t] of its width, keeping that end rounded.

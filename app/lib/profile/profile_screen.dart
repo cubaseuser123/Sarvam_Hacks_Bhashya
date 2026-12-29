@@ -11,11 +11,12 @@ import 'streak_screen.dart';
 
 /// The round button at the top right that opens [ProfileScreen].
 class ProfileButton extends StatelessWidget {
-  const ProfileButton({super.key, required this.store, this.streak = true});
+  const ProfileButton({super.key, required this.store, this.streak = true, this.streakKey});
   final AppStore store;
 
   /// Off where the screen shows the streak somewhere else.
   final bool streak;
+  final Key? streakKey;
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +24,7 @@ class ProfileButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        if (streak) StreakBadge(store: store),
+        if (streak) StreakBadge(key: streakKey, store: store),
         Btn.icon(
           Ph.user,
           label: 'Profile',

@@ -4,6 +4,7 @@ import 'data/api.dart';
 import 'data/models.dart';
 import 'data/store.dart';
 import 'home/home_screen.dart';
+import 'home/tour.dart';
 import 'library/library_screen.dart';
 import 'memory/memory_screen.dart';
 import 'reader/chapters_screen.dart';
@@ -58,7 +59,10 @@ class _HomeState extends State<Home> {
   MemoryKind _kind = MemoryKind.saved;
   final _pages = PageController();
   var _introDone = false;
+  var _unfolded = false;
   var _opening = false;
+  final _tabKeys = [GlobalKey(), GlobalKey(), GlobalKey()];
+  final _streakKey = GlobalKey();
 
   @override
   void initState() {
@@ -83,6 +87,24 @@ class _HomeState extends State<Home> {
   /// A tab press slides the same way a swipe does.
   void _slideTo(int tab) =>
       _pages.animateToPage(tab, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+
+  /// The streak comes second, while Home is still the page behind.
+  List<TourStop> get _tour => [
+    (
+      target: _tabKeys[0],
+      tab: 0,
+      title: 'Home',
+      line: "Hi, I'm Bhashya! Your book waits here, right where you left it.",
+    ),
+    (target: _streakKey, tab: 0, title: 'Your streak', line: 'Read five minutes a day to keep it going.'),
+    (target: _tabKeys[1], tab: 1, title: 'Library', line: 'All your books. Add a PDF, EPUB or web link.'),
+    (target: _tabKeys[2], tab: 2, title: 'Memory', line: 'What you save, ask and miss. Quiz yourself here.'),
+  ];
+
+  void _endTour() {
+    widget.store.updatePrefs((p) => p.toured = true);
+    _slideTo(0);
+  }
 
   Future<void> _openBook(Book book) async {
     final store = widget.store;
@@ -164,37 +186,46 @@ class _HomeState extends State<Home> {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) => PopScope(
-        canPop: _tab == 0,
+        canPop: _tab == 0 && store.prefs.toured,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _slideTo(0);
+          if (didPop) return;
+          store.prefs.toured ? _slideTo(0) : _endTour();
         },
-        child: Scaffold(
-          backgroundColor: _tab != 2 && store.current == null && !store.pal.dark
-              ? store.pal.a
-              : store.pal.paper,
-          body: PageView(
-            controller: _pages,
-            onPageChanged: (tab) => setState(() => _tab = tab),
-            children: [
-              HomeScreen(
-                store: store,
-                openBook: _openBook,
-                onLibrary: () => _slideTo(1),
-                intro: !_introDone,
-                onIntroDone: () => _introDone = true,
+        child: Stack(
+          children: [
+            Scaffold(
+              backgroundColor: _tab == 1 && store.current == null && !store.pal.dark
+                  ? store.pal.a
+                  : store.pal.paper,
+              body: PageView(
+                controller: _pages,
+                onPageChanged: (tab) => setState(() => _tab = tab),
+                children: [
+                  HomeScreen(
+                    store: store,
+                    openBook: _openBook,
+                    onLibrary: () => _slideTo(1),
+                    intro: !_introDone,
+                    onIntroDone: () => _introDone = true,
+                    streakKey: _streakKey,
+                    unfold: !_unfolded,
+                    onUnfolded: () => _unfolded = true,
+                  ),
+                  LibraryScreen(store: store, openBook: _openBook),
+                  MemoryScreen(
+                    store: store,
+                    kind: _kind,
+                    onKind: (kind) => setState(() => _kind = kind),
+                    active: _tab == 2,
+                  ),
+                ],
               ),
-              LibraryScreen(store: store, openBook: _openBook),
-              MemoryScreen(
-                store: store,
-                kind: _kind,
-                onKind: (kind) => setState(() => _kind = kind),
-                active: _tab == 2,
+              bottomNavigationBar: SafeArea(
+                child: HomeTabs(pal: store.pal, index: _tab, onTab: _slideTo, keys: _tabKeys),
               ),
-            ],
-          ),
-          bottomNavigationBar: SafeArea(
-            child: HomeTabs(pal: store.pal, index: _tab, onTab: _slideTo),
-          ),
+            ),
+            if (!store.prefs.toured) Tour(store: store, stops: _tour, onTab: _slideTo, onDone: _endTour),
+          ],
         ),
       ),
     );

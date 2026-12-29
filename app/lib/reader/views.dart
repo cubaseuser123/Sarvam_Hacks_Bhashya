@@ -64,10 +64,13 @@ class Dock extends StatelessWidget {
                 label: 'Skip',
                 color: wash,
                 size: 56,
-                onTap: () {
-                  c.skip();
-                  say(context, 'Skipped. Logged under Missed');
-                },
+                // Nothing is skipped while the call is down, so nothing is said.
+                onTap: c.link != null
+                    ? null
+                    : () {
+                        c.skip();
+                        say(context, 'Skipped. Logged under Missed');
+                      },
               ),
             ],
           ),
@@ -769,9 +772,49 @@ class _CodeBox extends StatelessWidget {
   );
 }
 
-class ListenView extends StatelessWidget {
+class ListenView extends StatefulWidget {
   const ListenView({super.key, required this.c});
   final ReaderController c;
+
+  @override
+  State<ListenView> createState() => _ListenViewState();
+}
+
+class _ListenViewState extends State<ListenView> {
+  ReaderController get c => widget.c;
+
+  /// The answer is spoken while this screen is still up: once you have said something
+  /// and the voice comes back, it stops claiming to listen until you speak again.
+  var _spoke = false, _answering = false;
+  var _voiceAt = DateTime(0);
+
+  @override
+  void initState() {
+    super.initState();
+    c.levels.addListener(_hear);
+  }
+
+  @override
+  void dispose() {
+    c.levels.removeListener(_hear);
+    super.dispose();
+  }
+
+  void _hear() {
+    final level = c.levels.value;
+    if (level == null) return;
+    var answering = _answering;
+    final now = DateTime.now();
+    if (level.model > 0) {
+      _voiceAt = now;
+      answering = _spoke;
+    } else if (level.you > 0) {
+      _spoke = true;
+      // Not sooner: the gaps between its words let room noise through.
+      if (now.difference(_voiceAt) > const Duration(milliseconds: 900)) answering = false;
+    }
+    if (answering != _answering) setState(() => _answering = answering);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -800,13 +843,21 @@ class ListenView extends StatelessWidget {
               if (c.figure?.image == null)
                 Mascot(
                   c.store,
-                  c.muted ? MascotPose.idle : MascotPose.listening,
+                  _answering
+                      ? MascotPose.speaking
+                      : c.muted
+                      ? MascotPose.idle
+                      : MascotPose.listening,
                   width: 130,
                   // The usual arch is this page's own colour in the light theme.
                   back: c.store.pal.dark ? null : c.store.pal.paper,
                 ),
               Text(
-                c.muted ? 'Mic is off' : "I'm listening",
+                _answering
+                    ? 'Answering…'
+                    : c.muted
+                    ? 'Mic is off'
+                    : "I'm listening",
                 textAlign: TextAlign.center,
                 style: txt(40, weight: 800, height: 1),
               ),
@@ -814,7 +865,11 @@ class ListenView extends StatelessWidget {
               live
                   ? VoiceRing(levels: c.levels, size: 72, you: ink, model: ink, child: mic)
                   : Pulse(color: ink, child: mic),
-              Text('Ask your question.', textAlign: TextAlign.center, style: txt(20)),
+              // Kept in place so the mic does not move when the answer starts.
+              Visibility.maintain(
+                visible: !_answering,
+                child: Text('Ask your question.', textAlign: TextAlign.center, style: txt(20)),
+              ),
             ],
           ),
         ),

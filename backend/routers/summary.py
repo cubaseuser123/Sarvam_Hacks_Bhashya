@@ -7,6 +7,7 @@ There is also a spoken summary of about two minutes, as a WAV file.
 from __future__ import annotations
 
 import asyncio
+import collections
 import hashlib
 import io
 import json
@@ -34,6 +35,9 @@ MAX_CHARS = 12000
 _gate = asyncio.Semaphore(2)
 # why: its own, so a summary someone is waiting to hear does not queue behind the list's
 _voice_gate = asyncio.Semaphore(2)
+# why: two requests for one recording would pay for it twice and write over each other's file
+# ponytail: one lock per spoken text, never dropped; there are only as many as summaries heard
+_recording = collections.defaultdict(asyncio.Lock)
 
 
 def excerpt(blocks):
@@ -203,7 +207,8 @@ async def chapter_summary_audio(
     sound = hashlib.sha1(f"{words}\n{speaker}\n{pace}\n{tone}".encode("utf-8")).hexdigest()
     folder = _cache_path().parent / "summary_audio"
     path = folder / (sound + ".wav")
-    async with _voice_gate:
+    # why: the lock first, so a request that only waits for it takes no place at the gate
+    async with _recording[words], _voice_gate:
         if path.exists():
             data = await asyncio.to_thread(path.read_bytes)
         else:

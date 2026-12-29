@@ -254,6 +254,9 @@ class Prefs {
   String voiceStyle = 'auto';
   String voicePitch = 'normal';
 
+  /// The first-run tour has been seen or skipped.
+  bool toured = false;
+
   Map<String, Object> toJson() => {
     'name': name,
     'theme': colours.name,
@@ -265,9 +268,11 @@ class Prefs {
     'voice_pack': voicePack,
     'voice_style': voiceStyle,
     'voice_pitch': voicePitch,
+    'toured': toured,
   };
 
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
+    ..toured = j['toured'] == true
     ..name = j['name'] as String? ?? 'User'
     // Earlier builds saved the colour sets' own names: 'royal' was the dark one.
     ..colours = const ['dark', 'royal'].contains(j['theme']) ? Colours.dark : Colours.light

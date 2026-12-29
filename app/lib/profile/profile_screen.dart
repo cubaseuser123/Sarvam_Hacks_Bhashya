@@ -168,7 +168,7 @@ class ProfileScreen extends StatelessWidget {
                       pal: pal,
                       icon: Ph.palette,
                       label: 'Theme',
-                      value: store.prefs.colours == Colours.royal ? 'Royal' : 'Peacock',
+                      value: store.prefs.colours == Colours.royal ? 'Dark mode' : 'Light mode',
                       trailing: Ph.repeat,
                       onTap: () => store.updatePrefs(
                         (p) => p.colours = p.colours == Colours.royal ? Colours.peacock : Colours.royal,

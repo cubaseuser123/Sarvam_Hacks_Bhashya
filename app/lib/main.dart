@@ -8,6 +8,7 @@ import 'library/library_screen.dart';
 import 'memory/memory_screen.dart';
 import 'reader/chapters_screen.dart';
 import 'reader/reader_screen.dart';
+import 'splash.dart';
 import 'theme.dart';
 import 'voice/demo_voice.dart';
 import 'voice/live_voice.dart';
@@ -33,7 +34,11 @@ class BhashyaApp extends StatelessWidget {
         // ponytail: large system fonts are capped; lift once every screen is checked above this.
         builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: 1.3, child: child!),
         theme: appTheme(store.pal),
-        home: Home(store: store),
+        home: Splash(
+          prefs: store.prefs,
+          pal: store.pal,
+          child: Home(store: store),
+        ),
       ),
     );
   }

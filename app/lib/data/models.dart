@@ -252,7 +252,7 @@ class Prefs {
   /// The server's address. Empty means the sample books, with no sound.
   String server = builtServer;
 
-  String voicePack = 'male';
+  String voicePack = 'female';
   String voiceStyle = 'auto';
   String voicePitch = 'normal';
 
@@ -288,7 +288,7 @@ class Prefs {
     ..language = j['language'] as String
     // A built-in address wins, or an old typed one would stick with no way to change it.
     ..server = builtServer.isNotEmpty ? builtServer : j['server'] as String? ?? ''
-    ..voicePack = j['voice_pack'] as String? ?? 'male'
+    ..voicePack = j['voice_pack'] as String? ?? 'female'
     // A style saved by an earlier build may no longer exist.
     ..voiceStyle = voiceStyles['male']!.contains(j['voice_style']) ? j['voice_style'] as String : 'auto'
     ..voicePitch = j['voice_pitch'] as String? ?? 'normal';

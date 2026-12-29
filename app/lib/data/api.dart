@@ -73,6 +73,20 @@ class Api {
     );
   }
 
+  /// Written by the model the first time, which takes a while.
+  Future<Summary> summary(
+    String bookId,
+    int chapter, {
+    required int start,
+    int? end,
+    required String language,
+  }) async {
+    final path = '/books/${Uri.encodeComponent(bookId)}/chapters/$chapter/summary';
+    final query = 'start=$start${end == null ? '' : '&end=$end'}&language=$language';
+    final j = _read(await http.get(_uri('$path?$query')).timeout(const Duration(seconds: 90)));
+    return (short: j['short'] as String, long: j['summary'] as String);
+  }
+
   /// The server reads these when it opens a book, so they are sent before connecting.
   Future<void> savePrefs(String bookId, Prefs p) async {
     // One at a time: the server's database takes one writer.

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from backend import db, seed
 from backend.config import get_settings
 from backend.models import HealthResponse
-from backend.routers import books, memory, preferences, timeline, voice
+from backend.routers import books, memory, preferences, summary, timeline, voice
 from backend.services.adapter import SqliteAdapter
 from backend.services.errors import InvalidInputError, NotFoundError
 from backend.services.ingestion import IngestionError
@@ -63,6 +63,7 @@ def create_app() -> FastAPI:
     app.include_router(memory.router)
     app.include_router(preferences.router)
     app.include_router(timeline.router)
+    app.include_router(summary.router)
     app.include_router(voice.router)
 
     if ASSETS_DIR.is_dir():

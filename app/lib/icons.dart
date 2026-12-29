@@ -22,4 +22,5 @@ abstract final class Ph {
   static const caretLeft = IconData(0xe138, fontFamily: 'Phosphor');
   static const caretRight = IconData(0xe13a, fontFamily: 'Phosphor');
   static const trash = IconData(0xe4a6, fontFamily: 'Phosphor');
+  static const check = IconData(0xe182, fontFamily: 'Phosphor');
 }

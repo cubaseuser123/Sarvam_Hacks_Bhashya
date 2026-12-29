@@ -34,8 +34,12 @@ class Block {
     this.code,
     this.image,
     this.steps = const {},
+    this.seen = false,
   });
   final String id, type, text;
+
+  /// The server has read, explained or skipped it.
+  final bool seen;
 
   /// What the AI says about a figure or code sample.
   final String? explanation, code;
@@ -56,6 +60,7 @@ class Block {
       explanation: (figure?['zoom0_text'] ?? code?['purpose_explanation']) as String?,
       code: code?['raw_code'] as String?,
       image: j['asset_url'] as String?,
+      seen: (j['block_status'] as String? ?? 'unread') != 'unread',
       steps: {
         for (final s in (figure?['zoom1_steps'] as List? ?? const []).cast<Map<String, dynamic>>())
           s['region_id'] as String: s['text'] as String,
@@ -82,7 +87,14 @@ class ChapterText {
   final String? lastBlockId;
 
   int indexOf(String blockId) => blocks.indexWhere((b) => b.id == blockId);
+
+  /// The same chapter, to be opened at another block.
+  ChapterText from(String? blockId) =>
+      ChapterText(index: index, title: title, blocks: blocks, chapters: chapters, lastBlockId: blockId);
 }
+
+/// One line and a few sentences about a chapter or a part of it, as the server writes them.
+typedef Summary = ({String short, String long});
 
 /// The server's reason for a failed import is a raw error; this is what it means to a reader.
 String importProblem(String raw) {

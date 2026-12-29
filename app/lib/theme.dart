@@ -19,7 +19,6 @@ class Palette {
     Color? bar,
     Color? picked,
     this.dark = false,
-    this.covers,
   }) : hero = hero ?? a,
        panel = panel ?? paper,
        deep = deep ?? ink,
@@ -39,9 +38,6 @@ class Palette {
   /// Dark pages with light components on them.
   final bool dark;
 
-  /// Book cover colours, for a set whose card colours are too pale for them.
-  final List<Color>? covers;
-
   /// Light text, on any dark fill.
   static const onA = Color(0xFFFFF6E6);
 
@@ -56,49 +52,6 @@ class Palette {
 
   /// Status bar icons over a [paper] page.
   SystemUiOverlayStyle get overPaper => dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
-
-  /// Cream paper, deep teal and honey, after a sunlit wooden bookshelf.
-  static const wood = Palette(
-    Color(0xFF1F4E4A),
-    Color(0xFFBFD8CC),
-    Color(0xFFE9AE58),
-    Color(0xFFF0D5BC),
-    Color(0xFFC3D3DC),
-    Color(0xFF173533),
-    Color(0xFFF6EFE3),
-    Color(0xFFEADFCD),
-    panel: Color(0xFFFBF6EC),
-    covers: _woodCovers,
-  );
-
-  static const _woodCovers = [
-    Color(0xFF212A4D),
-    Color(0xFFE8D3AA),
-    Color(0xFF4A3663),
-    Color(0xFF9E4630),
-    Color(0xFF3F6B7D),
-    Color(0xFFE9AE58),
-  ];
-
-  /// [wood] after sunset: honey takes over as the accent on a deep teal night.
-  static const woodDark = Palette(
-    Color(0xFFE9AE58),
-    Color(0xFF2F5A4F),
-    Color(0xFFE9AE58),
-    Color(0xFF7A4534),
-    Color(0xFF33506B),
-    Color(0xFFF2E8D8),
-    Color(0xFF101C1C),
-    Color(0xFF21302F),
-    hero: Color(0xFF1F4E4A),
-    panel: Color(0xFF172827),
-    deep: Color(0xFF0E1A1A),
-    reading: Color(0xFF16403C),
-    bar: Color(0xFF1D3533),
-    picked: Color(0xFFE9AE58),
-    dark: true,
-    covers: _woodCovers,
-  );
 
   /// Navy, gold and deep red, after a painted palace ceiling.
   static const royal = Palette(
@@ -118,16 +71,6 @@ class Palette {
     dark: true,
   );
 
-  static const saffron = Palette(
-    Color(0xFFC4381A),
-    Color(0xFFFFA62B),
-    Color(0xFFFFD04A),
-    Color(0xFFF7A1BD),
-    Color(0xFF8ED3BD),
-    Color(0xFF2A1446),
-    Color(0xFFFFF6E6),
-    Color(0xFFFFE6BD),
-  );
   static const peacock = Palette(
     Color(0xFF0B5F78),
     Color(0xFFFF9433),

@@ -1,0 +1,60 @@
+name: Deploy to AWS
+
+on:
+  push:
+    branches: [main]
+    paths: [backend/**, agent/**, requirements.txt, .github/workflows/deploy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, so two pushes never update the server at once.
+concurrency: deploy-aws
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      INSTANCE: i-012fd6a10f99bd4df
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::298490729179:role/bhashya-github-deploy
+          aws-region: ap-south-1
+
+      # Sent through AWS Systems Manager, so no SSH key is stored and port 22 stays closed to GitHub.
+      - name: Update and restart the server
+        run: |
+          cat > commands.json <<'EOF'
+          {"commands": [
+            "set -e",
+            "cd /home/ubuntu/Sarvam_Hacks_Bhashya",
+            "sudo -H -u ubuntu git pull --ff-only",
+            "sudo -H -u ubuntu .venv/bin/pip install -q -r requirements.txt",
+            "systemctl restart bhashya",
+            "curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/api/health"
+          ]}
+          EOF
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "Deploy $GITHUB_SHA" --parameters file://commands.json \
+            --query Command.CommandId --output text)
+          status=Pending
+          while [[ $status == Pending || $status == InProgress || $status == Delayed ]]; do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+              --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          echo "Result: $status"
+          [[ $status == Success ]]

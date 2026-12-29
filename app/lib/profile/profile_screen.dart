@@ -14,14 +14,42 @@ class ProfileButton extends StatelessWidget {
   final AppStore store;
 
   @override
-  Widget build(BuildContext context) => Btn.icon(
-    Ph.user,
-    label: 'Profile',
-    color: store.pal.soft,
-    fg: store.pal.ink,
-    onTap: () =>
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
-  );
+  Widget build(BuildContext context) {
+    final button = Btn.icon(
+      Ph.user,
+      label: 'Profile',
+      color: store.pal.soft,
+      fg: store.pal.ink,
+      onTap: () =>
+          Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
+    );
+    final now = DateTime.now();
+    final days = store.streak.on(now);
+    if (days == 0) return button;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 10,
+      children: [
+        Semantics(
+          label: 'Reading streak: $days ${days == 1 ? 'day' : 'days'}',
+          child: ExcludeSemantics(
+            // Faded until today's five minutes are in.
+            child: Opacity(
+              opacity: store.streak.doneOn(now) ? 1 : .45,
+              child: Row(
+                spacing: 2,
+                children: [
+                  const Icon(Ph.fire, size: 26, color: Color(0xFFF2762E)),
+                  Text('$days', style: txt(18, weight: 800, color: store.pal.ink)),
+                ],
+              ),
+            ),
+          ),
+        ),
+        button,
+      ],
+    );
+  }
 }
 
 /// What is on this phone, the name shown on Home, and a way into reading settings.
@@ -132,6 +160,17 @@ class ProfileScreen extends StatelessWidget {
                       onTap: () => _editName(context),
                     ),
                     const SizedBox(height: 12),
+                    _ProfileRow(
+                      pal: pal,
+                      icon: Ph.palette,
+                      label: 'Theme',
+                      value: store.prefs.colours == Colours.royal ? 'Royal' : 'Peacock',
+                      trailing: Ph.repeat,
+                      onTap: () => store.updatePrefs(
+                        (p) => p.colours = p.colours == Colours.royal ? Colours.peacock : Colours.royal,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     // Only for development: a shared build already knows its server.
                     if (builtServer.isEmpty) ...[
                       _ProfileRow(
@@ -204,11 +243,15 @@ class _ProfileRow extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.value,
+    this.trailing,
   });
   final Palette pal;
   final IconData icon;
   final String label;
   final String? value;
+
+  /// In place of the chevron, for a row that acts without opening anything.
+  final IconData? trailing;
   final VoidCallback onTap;
 
   @override
@@ -234,7 +277,7 @@ class _ProfileRow extends StatelessWidget {
               style: txt(16, weight: 700, color: pal.a),
             ),
           ),
-          Transform.rotate(angle: -1.5707963, child: Icon(Ph.caretDown, size: 16)),
+          Icon(trailing ?? Ph.caretRight, size: 16),
         ],
       ),
     );

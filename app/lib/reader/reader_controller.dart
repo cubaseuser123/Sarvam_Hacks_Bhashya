@@ -87,6 +87,12 @@ class ReaderController extends ChangeNotifier {
   int get length => text?.blocks.length ?? sentences.length;
   int get position => text == null ? book.cursor % length : book.cursor.clamp(0, length - 1);
 
+  /// Where the chapter's sections start: (sentence number, heading).
+  List<(int, String)> get sections => [
+    for (final (i, b) in (text?.blocks ?? const <Block>[]).indexed)
+      if (b.type == 'heading') (i, b.text),
+  ];
+
   /// Moves forward or back to another sentence.
   void seek(int to) {
     if (link != null || to == position) return;
@@ -333,7 +339,8 @@ class ReaderController extends ChangeNotifier {
       case Phase.reading:
         playing = true;
         highlight = null;
-        if (view == ReaderView.explain || view == ReaderView.listen) view = ReaderView.read;
+        // The book is being read again, so leave what was over it. A screen reader keeps the answer.
+        if (!(view == ReaderView.answer && screenReader)) view = ReaderView.read;
       case Phase.explaining:
         playing = true;
         view = ReaderView.explain;

@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # So the deploy workflow can run these tests first.
+  workflow_call:
 
 jobs:
   backend-smoke:

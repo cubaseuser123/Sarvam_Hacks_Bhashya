@@ -114,17 +114,20 @@ class _RecallScreenState extends State<RecallScreen> {
   Widget build(BuildContext context) {
     final pal = widget.store.pal;
     final last = _at + 1 >= _items.length;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: pal.overPaper,
-      child: Scaffold(
-        backgroundColor: pal.dark ? pal.paper : (_answered ? pal.c : pal.d),
-        body: DefaultTextStyle(
-          style: txt(16, color: pal.ink),
-          child: SafeArea(
-            child: LinkBanner(
-              state: _link,
-              onRetry: () => _voice?.retry(),
-              child: _answered ? _feedback(pal, last) : _question(pal, last),
+    return ReadingClock(
+      store: widget.store,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: pal.overPaper,
+        child: Scaffold(
+          backgroundColor: pal.dark ? pal.paper : (_answered ? pal.c : pal.d),
+          body: DefaultTextStyle(
+            style: txt(16, color: pal.ink),
+            child: SafeArea(
+              child: LinkBanner(
+                state: _link,
+                onRetry: () => _voice?.retry(),
+                child: _answered ? _feedback(pal, last) : _question(pal, last),
+              ),
             ),
           ),
         ),
@@ -133,18 +136,24 @@ class _RecallScreenState extends State<RecallScreen> {
   }
 
   Widget _question(Palette pal, bool last) {
-    final live = _voice != null;
-    final mic = Btn.icon(
-      Ph.mic,
-      label: live ? 'Listening' : 'Done answering',
-      color: pal.ink,
-      fg: pal.paper,
-      // Smaller in a live call, where the ring around it is what moves.
-      size: live ? 72 : 110,
-      iconSize: live ? 34 : 52,
-      // The server hears the end of an answer by itself.
-      onTap: live ? () {} : () => setState(() => _answered = true),
-    );
+    final voice = _voice;
+    final live = voice != null;
+    final mic = live
+        ? MicButton(
+            muted: voice.muted,
+            color: pal.ink,
+            fg: pal.paper,
+            onTap: () => setState(() => voice.muted = !voice.muted),
+          )
+        : Btn.icon(
+            Ph.mic,
+            label: 'Done answering',
+            color: pal.ink,
+            fg: pal.paper,
+            size: 110,
+            iconSize: 52,
+            onTap: () => setState(() => _answered = true),
+          );
     return Column(
       children: [
         Padding(

@@ -8,6 +8,7 @@ import '../theme.dart';
 import 'api.dart';
 import 'models.dart';
 import 'seed.dart';
+import 'streak.dart';
 
 /// All app data. The only place that touches local storage.
 class AppStore extends ChangeNotifier {
@@ -22,6 +23,7 @@ class AppStore extends ChangeNotifier {
   List<Book> books = sampleBooks();
   List<MemoryItem> memory = [];
   Prefs prefs = Prefs();
+  Streak streak = Streak();
   String? _lastBookId;
 
   static Future<AppStore> load() async {
@@ -39,6 +41,7 @@ class AppStore extends ChangeNotifier {
         ..memory = memory
         ..prefs = prefs
         .._lastBookId = j['last_book_id'] as String?;
+      if (j['streak'] case final Map<String, dynamic> saved) store.streak = Streak.fromJson(saved);
       // Drop the sample cards of earlier builds; the listener's own stay.
       if (memory.any((m) => retiredSamples.contains(m.text))) {
         memory.removeWhere((m) => retiredSamples.contains(m.text));
@@ -53,10 +56,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Palette get pal => switch (prefs.colours) {
-    Colours.wood => prefs.dark ? Palette.woodDark : Palette.wood,
-    Colours.royal => Palette.royal,
     Colours.peacock => Palette.peacock,
-    Colours.saffron => Palette.saffron,
+    Colours.royal => Palette.royal,
   };
 
   /// The book to resume: the last one opened, else the first that can be read.
@@ -95,6 +96,10 @@ class AppStore extends ChangeNotifier {
 
   void _changed() {
     notifyListeners();
+    _save();
+  }
+
+  void _save() {
     _disk.setString(
       _key,
       jsonEncode({
@@ -102,9 +107,13 @@ class AppStore extends ChangeNotifier {
         'memory': [for (final m in memory) m.toJson()],
         'prefs': prefs.toJson(),
         'last_book_id': _lastBookId,
+        'streak': streak.toJson(),
       }),
     );
   }
+
+  /// Time spent reading. Only the screens that earn a day are told, not every tick.
+  void addReading(int seconds) => streak.add(seconds, DateTime.now()) ? _changed() : _save();
 
   void updatePrefs(void Function(Prefs) change) {
     change(prefs);

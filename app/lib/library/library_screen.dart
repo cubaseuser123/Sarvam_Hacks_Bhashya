@@ -13,7 +13,7 @@ import 'add_sheet.dart';
 /// A book keeps its cover colour wherever it is shown.
 Color coverColor(AppStore store, Book book) {
   final pal = store.pal;
-  final colors = pal.covers ?? [pal.c, pal.d, pal.b, pal.e];
+  final colors = [pal.c, pal.d, pal.b, pal.e];
   return colors[store.books.indexOf(book) % colors.length];
 }
 

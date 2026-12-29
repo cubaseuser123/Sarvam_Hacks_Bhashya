@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -330,24 +331,41 @@ _DECREASE_PACE_PHRASES = (
 )
 
 DEFAULT_VOICE_PACK = "male"
+AUTO_VOICE_STYLE = "auto"
+VOICE_STYLE_ALIASES = {
+    "auto": "auto",
+    "dramatic": "dramatic",
+    "story": "story",
+    "clear": "clear",
+    # legacy APK aliases
+    "stories": "story",
+    "audiobook": "story",
+    "narration": "story",
+    "gentle": "story",
+    "companion": "story",
+    "edtech": "clear",
+}
+VOICE_CAST_LABELS = {
+    "dramatic": "Dramatic",
+    "story": "Story",
+    "clear": "Clear",
+}
 VOICE_PACKS = {
     "male": {
-        "default_style": "dramatic",
+        "default_style": "story",
         "styles": {
-            "dramatic": "nachiket_hi_devotional",
-            "audiobook": "nachiket_hi_devotional",
-            "narration": "nachiket_hi_devotional",
-            "gentle": "nachiket_hi_devotional",
+            "dramatic": "girish_en_devotional",
+            "story": "nachiket_hi_devotional",
+            "clear": "kalpit_en_edtech",
         },
         "companion": "nachiket_hi_devotional",
     },
     "female": {
-        "default_style": "stories",
+        "default_style": "story",
         "styles": {
-            "stories": "ishita_en_stories",
-            "edtech": "ishita_hi_edtech",
-            "companion": "ishita_enhi_companion",
-            "clear": "ishita_en_customer",
+            "dramatic": "chandrika_en_stories",
+            "story": "ishita_en_stories",
+            "clear": "simran_en_sales",
         },
         "companion": "ishita_en_stories",
     },
@@ -526,15 +544,268 @@ def resolve_pitch(value):
     return 0.0
 
 
-def resolve_voices(pack_name, style_name=None):
+def normalize_voice_style(style_name):
+    if not isinstance(style_name, str):
+        return None
+    key = style_name.strip().lower()
+    return VOICE_STYLE_ALIASES.get(key)
+
+
+def resolve_voices(pack_name, style_name=None, auto_style=None):
     pack = VOICE_PACKS.get(pack_name)
     if pack is None:
         pack = VOICE_PACKS[DEFAULT_VOICE_PACK]
     styles = pack["styles"]
-    voice_a = styles.get(style_name)
-    if not voice_a:
-        voice_a = styles[pack["default_style"]]
+    canonical = normalize_voice_style(style_name)
+    if canonical is None or canonical == AUTO_VOICE_STYLE:
+        auto_norm = normalize_voice_style(auto_style)
+        if auto_norm in styles:
+            voice_a = styles[auto_norm]
+        else:
+            voice_a = styles[pack["default_style"]]
+    else:
+        voice_a = styles.get(canonical) or styles[pack["default_style"]]
     return voice_a, voice_a
+
+
+def resolve_effective_pitch(pitch_pref, style_pref=None, auto_style=None):
+    style_norm = normalize_voice_style(style_pref) or AUTO_VOICE_STYLE
+    auto_norm = normalize_voice_style(auto_style)
+    pitch_key = str(pitch_pref or "normal").strip().lower()
+    # why: epic/mythology auto-casts default to deep pitch unless the user picked Bright/Deep
+    if style_norm == AUTO_VOICE_STYLE and pitch_key == "normal" and auto_norm == "dramatic":
+        return PITCH_PRESETS["deep"]
+    return resolve_pitch(pitch_pref)
+
+
+_TECH_TITLE_CUES = (
+    "crawler",
+    "algorithm",
+    "database",
+    "system design",
+    "architecture",
+    "machine learning",
+    "distributed",
+    "compiler",
+    "kubernetes",
+    "python",
+    "javascript",
+    "programming",
+    "engineering",
+    "textbook",
+    "protocol",
+    "api",
+    "http",
+    "sql",
+    "docker",
+    "cloud",
+    "software",
+)
+_TECH_TEXT_CUES = (
+    "algorithm",
+    "database",
+    "queue",
+    "url",
+    "html",
+    "dns",
+    "parser",
+    "function",
+    "latency",
+    "throughput",
+    "server",
+    "client",
+    "cache",
+    "index",
+    "matrix",
+    "gradient",
+    "neural",
+    "protocol",
+    "compiler",
+    "thread",
+    "process",
+    "container",
+)
+_DRAMA_CUES = (
+    "meluha",
+    "shiva",
+    "mahabharata",
+    "ramayana",
+    "warrior",
+    "sword",
+    "throne",
+    "kingdom",
+    "empire",
+    "prophecy",
+    "murder",
+    "detective",
+    "mystery",
+    "thriller",
+    "trilogy",
+    "chronicles",
+    "mythology",
+    "battle",
+    "revenge",
+    "novel",
+    "immortals",
+    "legend",
+    "curse",
+    "shadow",
+    "king",
+    "queen",
+    "ancient",
+    "whispered",
+    "blood",
+)
+
+
+def infer_book_voice_style_heuristic(title="", author="", chapter_title="", blocks=None):
+    blocks = blocks or []
+    has_code = False
+    sample_parts = []
+    for block in blocks:
+        btype = block.get("type")
+        if btype == "code":
+            has_code = True
+        if btype in ("heading", "prose_sentence") and len(" ".join(sample_parts)) < 500:
+            raw = (block.get("raw_text") or "").strip()
+            if raw:
+                sample_parts.append(raw)
+
+    if has_code:
+        return "clear"
+
+    meta_text = (str(title or "") + " " + str(author or "") + " " + str(chapter_title or "")).lower()
+    body_text = " ".join(sample_parts).lower()
+    combined = meta_text + " " + body_text
+
+    for cue in _TECH_TITLE_CUES:
+        if re.search(r"\b" + re.escape(cue) + r"\b", meta_text):
+            return "clear"
+
+    tech_hits = 0
+    for cue in _TECH_TEXT_CUES:
+        if re.search(r"\b" + re.escape(cue) + r"\b", combined):
+            tech_hits += 1
+            if tech_hits >= 2:
+                return "clear"
+
+    for cue in _DRAMA_CUES:
+        if re.search(r"\b" + re.escape(cue) + r"\b", combined):
+            return "dramatic"
+
+    return "story"
+
+
+def _load_cached_voice_cast(cache_dir, book_id):
+    if not cache_dir or not book_id:
+        return None
+    cache_path = Path(cache_dir) / "voice_casts.json"
+    try:
+        if not cache_path.exists():
+            return None
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            style = data.get(book_id)
+            if style in VOICE_CAST_LABELS:
+                return style
+    except Exception:
+        return None
+    return None
+
+
+def _save_cached_voice_cast(cache_dir, book_id, style):
+    if not cache_dir or not book_id or style not in VOICE_CAST_LABELS:
+        return
+    cache_path = Path(cache_dir) / "voice_casts.json"
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if cache_path.exists():
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        data[book_id] = style
+        cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Failed saving voice cast cache: %s", exc)
+
+
+async def classify_book_voice_style(
+    client,
+    book_id,
+    title="",
+    author="",
+    chapter_title="",
+    blocks=None,
+    api_key="",
+    cache_dir=None,
+):
+    """Classify a book once into dramatic, story, or clear and cache by book_id."""
+    cached = _load_cached_voice_cast(cache_dir, book_id)
+    if cached in VOICE_CAST_LABELS:
+        return cached
+
+    blocks = blocks or []
+    code_count = 0
+    diag_count = 0
+    sample_parts = []
+    for block in blocks:
+        btype = block.get("type")
+        if btype == "code":
+            code_count += 1
+        elif btype == "diagram":
+            diag_count += 1
+        elif btype in ("heading", "prose_sentence") and len(" ".join(sample_parts)) < 450:
+            raw = (block.get("raw_text") or "").strip()
+            if raw:
+                sample_parts.append(raw)
+
+    style = None
+    key = str(api_key or "").strip()
+    if client is not None and key and key != "test_key" and not key.startswith("dummy"):
+        prompt = (
+            "Choose the best audiobook narration style for this book or article.\n"
+            "Options:\n"
+            "- dramatic: fiction, mythology, epics, thrillers, historical drama, suspense, poetry\n"
+            "- clear: technical books, programming, system design, science/math textbooks, engineering docs, tutorials\n"
+            "- story: narrative non-fiction, self-help, psychology, design, business, biographies, essays\n\n"
+            "Return ONLY a JSON object like {\"style\": \"dramatic\"}.\n"
+            "Title: " + str(title or "") + "\n"
+            "Author: " + str(author or "") + "\n"
+            "Chapter: " + str(chapter_title or "") + "\n"
+            "Media counts: code=" + str(code_count) + ", diagrams=" + str(diag_count) + "\n"
+            "Opening text: " + " ".join(sample_parts)[:450]
+        )
+        try:
+            resp = await asyncio.wait_for(
+                client.chat.completions(
+                    model="sarvam-105b-conversations",
+                    max_tokens=40,
+                    temperature=0.0,
+                    messages=[{"role": "user", "content": prompt}],
+                ),
+                timeout=4.0,
+            )
+            raw_reply = (resp.choices[0].message.content or "").strip()
+            start = raw_reply.find("{")
+            if start >= 0:
+                parsed, _ = json.JSONDecoder().raw_decode(raw_reply, start)
+                cand = str(parsed.get("style") or "").strip().lower()
+                if cand in VOICE_CAST_LABELS:
+                    style = cand
+        except Exception as exc:
+            logger.warning("Book voice classification fell back to heuristic: %s", exc)
+
+    if style not in VOICE_CAST_LABELS:
+        style = infer_book_voice_style_heuristic(
+            title=title,
+            author=author,
+            chapter_title=chapter_title,
+            blocks=blocks,
+        )
+
+    _save_cached_voice_cast(cache_dir, book_id, style)
+    return style
 
 
 def _replace_unit(match):

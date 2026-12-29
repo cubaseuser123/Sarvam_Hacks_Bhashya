@@ -1,9 +1,270 @@
 import base64
+import hashlib
+import json
 import logging
+import os
 import re
+from pathlib import Path
 
 SAMPLE_RATE = 24000
 CHUNK_BYTES = 960
+TTS_TEMPERATURE = 0.25
+PRONUNCIATION_DICT_STATE_PATH = Path("data/tts_pronunciation_dict.json")
+_ACTIVE_DICT_ID = None
+
+TECH_PRONUNCIATION_DICT = {
+    "en-IN": {
+        "Kubernetes": "Koo ber net eez",
+        "Postgres": "Post gress",
+        "PyTorch": "Pie Torch",
+        "NumPy": "Num Pie",
+        "SciPy": "Sigh Pie",
+        "Hashnode": "Hash node",
+        "Bhashya": "Bhaash yaa",
+        "Sarvam": "Sar vam",
+        "Uvicorn": "You vee corn",
+        "Pipecat": "Pipe cat",
+        "Pydantic": "Pie dan tik",
+        "Asyncio": "Ay sink eye oh",
+        "Docker": "Dock er",
+        "Redis": "Red iss",
+        "Kafka": "Kahf kah",
+        "WebSocket": "Web Sock it",
+        "TypeScript": "Type Script",
+        "JavaScript": "Jah vah Script",
+        "Prometheus": "Pro mee thee us",
+        "Terraform": "Terra form",
+        "Memcached": "Mem cashed",
+        "RabbitMQ": "Rabbit M Q",
+        "Elasticsearch": "Elastic search",
+        "MongoDB": "Mongo D B",
+        "DynamoDB": "Die namo D B",
+        "Supabase": "Soo pah base",
+        "Cloudflare": "Cloud flare",
+        "Flutter": "Flut ter",
+        "Gradle": "Gray dul",
+        "Linux": "Lin uks",
+        "Ubuntu": "Oo boon too",
+        "Webhook": "Web hook",
+        "CORS": "Corz",
+        "CRUD": "Crud",
+        "ACID": "Ass id",
+        "Mutex": "Mew teks",
+        "Trie": "Try",
+        "Deque": "Deck",
+        "Quorum": "Kwor um",
+        "Idempotent": "Eye dem po tent",
+        "Memoization": "Mem oh eye zay shun",
+        "Daemon": "Dee mun",
+    },
+    "hi-IN": {
+        "Kubernetes": "कूबरनेटीज़",
+        "Postgres": "पोस्टग्रेस",
+        "PyTorch": "पाईटॉर्च",
+        "Hashnode": "हैशनोड",
+        "Bhashya": "भाष्य",
+        "Sarvam": "सर्वम",
+        "Docker": "डॉकर",
+        "Redis": "रेडिस",
+        "Kafka": "काफ्का",
+        "WebSocket": "वेबसॉकेट",
+        "TypeScript": "टाइपस्क्रिप्ट",
+        "JavaScript": "जावास्क्रिप्ट",
+        "MongoDB": "मोंगो डी बी",
+        "Flutter": "फ्लटर",
+        "Linux": "लिनक्स",
+    },
+}
+
+_UNIT_WORDS = {
+    "ms": "milliseconds",
+    "us": "microseconds",
+    "µs": "microseconds",
+    "ns": "nanoseconds",
+    "rps": "requests per second",
+    "qps": "queries per second",
+    "kbps": "kilobits per second",
+    "mbps": "megabits per second",
+    "gbps": "gigabits per second",
+    "kb": "kilobytes",
+    "mb": "megabytes",
+    "gb": "gigabytes",
+    "tb": "terabytes",
+    "ghz": "gigahertz",
+    "mhz": "megahertz",
+    "hz": "hertz",
+}
+
+_SLASH_PHRASES = (
+    (re.compile(r"\bCI/CD\b", re.IGNORECASE), "C I C D"),
+    (re.compile(r"\bTCP/IP\b", re.IGNORECASE), "T C P I P"),
+    (re.compile(r"\bUI/UX\b", re.IGNORECASE), "U I U X"),
+    (re.compile(r"\bI/O\b", re.IGNORECASE), "I O"),
+    (re.compile(r"\bHTTP/1\.1\b", re.IGNORECASE), "H T T P 1.1"),
+    (re.compile(r"\bHTTP/2\b", re.IGNORECASE), "H T T P 2"),
+    (re.compile(r"\bHTTP/3\b", re.IGNORECASE), "H T T P 3"),
+    (re.compile(r"\bR/W\b", re.IGNORECASE), "read write"),
+    (re.compile(r"\bA/B\b", re.IGNORECASE), "A B"),
+    (re.compile(r"\bkey/value\b", re.IGNORECASE), "key value"),
+    (re.compile(r"\bread/write\b", re.IGNORECASE), "read write"),
+    (re.compile(r"\bclient/server\b", re.IGNORECASE), "client server"),
+    (re.compile(r"\bpub/sub\b", re.IGNORECASE), "pub sub"),
+)
+
+_COMPOUND_TECH = (
+    ("WebRTC", "Web R T C"),
+    ("FastAPI", "Fast A P I"),
+    ("gRPC", "G R P C"),
+    ("GraphQL", "Graph Q L"),
+    ("PostgreSQL", "Postgres Q L"),
+    ("MySQL", "My S Q L"),
+    ("SQLite", "S Q Lite"),
+    ("NoSQL", "No S Q L"),
+    ("SQL", "S Q L"),
+    ("JSON", "Jason"),
+    ("YAML", "Yamel"),
+    ("TOML", "Tommel"),
+    ("kubectl", "kube control"),
+    ("K8s", "Kubernetes"),
+    ("k8s", "Kubernetes"),
+    ("NGINX", "engine X"),
+    ("nginx", "engine X"),
+    ("OAuth2", "O Auth 2"),
+    ("OAuth", "O Auth"),
+    ("Node.js", "Node J S"),
+    ("Next.js", "Next J S"),
+    ("Vue.js", "View J S"),
+    ("React.js", "React J S"),
+    ("DevOps", "Dev Ops"),
+    ("GitOps", "Git Ops"),
+    ("MLOps", "M L Ops"),
+    ("stdout", "standard out"),
+    ("stderr", "standard error"),
+    ("stdin", "standard in"),
+    ("localhost", "local host"),
+    ("RegEx", "regular expression"),
+    ("regex", "regular expression"),
+    ("APIs", "A P Is"),
+    ("URLs", "U R Ls"),
+    ("LLMs", "L L Ms"),
+    ("SDKs", "S D Ks"),
+    ("DBs", "databases"),
+    ("CPUs", "C P Us"),
+    ("GPUs", "G P Us"),
+    ("PRs", "P Rs"),
+    ("RPCs", "R P Cs"),
+    ("IDs", "I Ds"),
+)
+_COMPOUND_PATTERNS = []
+for _term, _spoken in _COMPOUND_TECH:
+    _COMPOUND_PATTERNS.append((re.compile(r"\b" + re.escape(_term) + r"\b"), _spoken))
+
+_PROTECTED_CAMEL_WORDS = {
+    "PyTorch",
+    "NumPy",
+    "SciPy",
+    "WebSocket",
+    "TypeScript",
+    "JavaScript",
+    "RabbitMQ",
+    "MongoDB",
+    "DynamoDB",
+    "GitHub",
+    "GitLab",
+    "Cloudflare",
+    "Hashnode",
+    "Asyncio",
+    "Pydantic",
+    "PostGres",
+    "PostgreSQL",
+    "FastAPI",
+    "WebRTC",
+    "GraphQL",
+    "MySQL",
+    "SQLite",
+    "NoSQL",
+    "OAuth",
+    "OAuth2",
+    "DevOps",
+    "GitOps",
+    "MLOps",
+    "iOS",
+    "macOS",
+}
+
+_INITIALISMS = {
+    "API": "A P I",
+    "URL": "U R L",
+    "URI": "U R I",
+    "DNS": "D N S",
+    "HTML": "H T M L",
+    "HTTP": "H T T P",
+    "HTTPS": "H T T P S",
+    "CSS": "C S S",
+    "DOM": "D O M",
+    "LLM": "L L M",
+    "TTS": "T T S",
+    "STT": "S T T",
+    "VAD": "V A D",
+    "SDK": "S D K",
+    "CLI": "C L I",
+    "RPC": "R P C",
+    "TCP": "T C P",
+    "UDP": "U D P",
+    "TLS": "T L S",
+    "SSL": "S S L",
+    "SSH": "S S H",
+    "JWT": "J W T",
+    "ORM": "O R M",
+    "CDN": "C D N",
+    "VPC": "V P C",
+    "AWS": "A W S",
+    "GCP": "G C P",
+    "CPU": "C P U",
+    "GPU": "G P U",
+    "TPU": "T P U",
+    "SSD": "S S D",
+    "HDD": "H D D",
+    "DB": "database",
+    "UI": "U I",
+    "UX": "U X",
+    "OS": "O S",
+    "VM": "V M",
+    "IP": "I P",
+    "ML": "M L",
+    "AI": "A I",
+    "DL": "D L",
+    "NLP": "N L P",
+    "OCR": "O C R",
+    "PDF": "P D F",
+    "CSV": "C S V",
+    "XML": "X M L",
+    "SVG": "S V G",
+    "PNG": "P N G",
+    "JPG": "J P G",
+    "JPEG": "J peg",
+    "APK": "A P K",
+    "PCM": "P C M",
+    "RTC": "R T C",
+    "SLA": "S L A",
+    "SLO": "S L O",
+    "RPS": "R P S",
+    "QPS": "Q P S",
+    "TTL": "T T L",
+    "LRU": "L R U",
+    "FIFO": "F I F O",
+    "LIFO": "L I F O",
+    "UUID": "U U I D",
+    "ISBN": "I S B N",
+    "TOC": "table of contents",
+}
+_INITIALISM_RE = re.compile(r"\b(" + "|".join(sorted(_INITIALISMS.keys(), key=len, reverse=True)) + r")\b")
+_UNIT_RE = re.compile(
+    r"\b(\d+(?:\.\d+)?)\s*(ms|us|µs|ns|rps|qps|kbps|mbps|gbps|kb|mb|gb|tb|ghz|mhz|hz)\b",
+    re.IGNORECASE,
+)
+_SNAKE_RE = re.compile(r"\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b")
+_CAMEL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*\b")
 
 PACE_STEPS = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 PACE_STRINGS = ("0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0")
@@ -276,6 +537,163 @@ def resolve_voices(pack_name, style_name=None):
     return voice_a, pack["companion"]
 
 
+def _replace_unit(match):
+    unit = match.group(2).lower()
+    return match.group(1) + " " + _UNIT_WORDS.get(unit, unit)
+
+
+def _split_snake_token(match):
+    raw = match.group(0).replace("_", " ")
+    # why: separate attached digits like zoom0_text -> zoom 0 text without touching Devanagari
+    return re.sub(r"([A-Za-z])(\d)", r"\1 \2", raw)
+
+
+def _split_camel_token(match):
+    token = match.group(0)
+    if token in _PROTECTED_CAMEL_WORDS:
+        return token
+    if token.isupper() or token.islower():
+        return token
+    # why: split acronym boundaries (HTMLDownloader -> HTML Downloader) and camelCase (parseResponse -> parse Response)
+    spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", token)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", spaced)
+
+
+def _replace_initialism(match):
+    return _INITIALISMS.get(match.group(1), match.group(1))
+
+
+def prepare_tech_speech(text, language="en-IN"):
+    """Normalize ASCII tech tokens, operators, and markdown into speakable prose."""
+    if not text or not text.strip():
+        return text or ""
+
+    out = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    out = out.replace("```", " ").replace("`", "")
+    out = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", out)
+    out = re.sub(r"(^|\s)__([^_\n]+)__(?=\s|[.,!?;:]|$)", r"\1\2", out)
+    out = re.sub(r"(^|\s)\*([^*\s][^*\n]*?)\*(?=\s|[.,!?;:]|$)", r"\1\2", out)
+
+    out = re.sub(r"\bO\(\s*n\s*log\s*n\s*\)", "big O of n log n", out)
+    out = re.sub(r"\bO\(\s*log\s*n\s*\)", "big O of log n", out)
+    out = re.sub(r"\bO\(\s*n\^2\s*\)", "big O of n squared", out)
+    out = re.sub(r"\bO\(\s*n\s*\)", "big O of n", out)
+    out = re.sub(r"\bO\(\s*1\s*\)", "big O of 1", out)
+
+    for op, spoken in (
+        ("-->", " to "),
+        ("->", " to "),
+        ("→", " to "),
+        ("=>", " to "),
+        ("⇒", " to "),
+        ("!==", " not equal to "),
+        ("!=", " not equal to "),
+        ("<=", " less than or equal to "),
+        (">=", " greater than or equal to "),
+        ("===", " equals "),
+        ("==", " equals "),
+        ("&&", " and "),
+        ("||", " or "),
+        ("::", " "),
+    ):
+        out = out.replace(op, spoken)
+
+    for pat, spoken in _SLASH_PHRASES:
+        out = pat.sub(spoken, out)
+
+    out = re.sub(r"\b[vV](\d+(?:\.\d+)*)\b", r"version \1", out)
+    out = _UNIT_RE.sub(_replace_unit, out)
+
+    # why: map hard compounds before camelCase splitting so WebRTC/FastAPI/gRPC don't break into pieces
+    for pat, spoken in _COMPOUND_PATTERNS:
+        out = pat.sub(spoken, out)
+
+    out = _SNAKE_RE.sub(_split_snake_token, out)
+    out = _CAMEL_RE.sub(_split_camel_token, out)
+    out = _INITIALISM_RE.sub(_replace_initialism, out)
+
+    return re.sub(r"[ \t]{2,}", " ", out).strip()
+
+
+def _dict_payload_and_hash():
+    payload = {"pronunciations": TECH_PRONUNCIATION_DICT}
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return raw.encode("utf-8"), digest
+
+
+def get_active_dict_id():
+    global _ACTIVE_DICT_ID
+    env_id = (os.getenv("SARVAM_TTS_DICT_ID") or "").strip()
+    if env_id:
+        _ACTIVE_DICT_ID = env_id
+        return env_id
+    if _ACTIVE_DICT_ID:
+        return _ACTIVE_DICT_ID
+    if PRONUNCIATION_DICT_STATE_PATH.exists():
+        try:
+            saved = json.loads(PRONUNCIATION_DICT_STATE_PATH.read_text(encoding="utf-8"))
+            saved_id = (saved.get("dict_id") or "").strip()
+            _, expected_hash = _dict_payload_and_hash()
+            if saved_id and saved.get("hash") == expected_hash:
+                _ACTIVE_DICT_ID = saved_id
+                return saved_id
+        except Exception as exc:
+            logger.warning("Failed to read pronunciation dictionary cache: %s", exc)
+    return None
+
+
+async def ensure_tech_pronunciation_dict(client):
+    global _ACTIVE_DICT_ID
+    env_id = (os.getenv("SARVAM_TTS_DICT_ID") or "").strip()
+    if env_id:
+        _ACTIVE_DICT_ID = env_id
+        return env_id
+
+    payload_bytes, payload_hash = _dict_payload_and_hash()
+    saved_id = None
+    if PRONUNCIATION_DICT_STATE_PATH.exists():
+        try:
+            saved = json.loads(PRONUNCIATION_DICT_STATE_PATH.read_text(encoding="utf-8"))
+            saved_id = (saved.get("dict_id") or "").strip() or None
+            if saved_id and saved.get("hash") == payload_hash:
+                _ACTIVE_DICT_ID = saved_id
+                return saved_id
+        except Exception as exc:
+            logger.warning("Failed to read pronunciation dictionary cache: %s", exc)
+
+    if _ACTIVE_DICT_ID and saved_id == _ACTIVE_DICT_ID:
+        return _ACTIVE_DICT_ID
+
+    pd = getattr(client, "pronunciation_dictionary", None)
+    if pd is None:
+        return None
+
+    try:
+        listed = await pd.list()
+        existing = list(getattr(listed, "dictionaries", None) or [])
+        target_id = saved_id if saved_id in existing else (existing[0] if existing else None)
+        file_tuple = ("bhashya_tech.json", payload_bytes, "application/json")
+        if target_id:
+            await pd.update(dict_id=target_id, file=file_tuple)
+            dict_id = target_id
+        else:
+            created = await pd.create(file=file_tuple)
+            dict_id = getattr(created, "dictionary_id", None)
+        if not dict_id:
+            return None
+        PRONUNCIATION_DICT_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PRONUNCIATION_DICT_STATE_PATH.write_text(
+            json.dumps({"dict_id": dict_id, "hash": payload_hash}, indent=2),
+            encoding="utf-8",
+        )
+        _ACTIVE_DICT_ID = dict_id
+        return dict_id
+    except Exception as exc:
+        logger.warning("Pronunciation dictionary sync skipped: %s", exc)
+        return None
+
+
 async def synthesize_pcm(
     client,
     text,
@@ -283,24 +701,47 @@ async def synthesize_pcm(
     speaker=VOICE_A_SPEAKER,
     pace=1.0,
     pitch=0.0,
+    temperature=TTS_TEMPERATURE,
+    dict_id=None,
 ):
-    if not text or not text.strip():
+    global _ACTIVE_DICT_ID
+    spoken_text = prepare_tech_speech(text, language=language)
+    if not spoken_text or not spoken_text.strip():
         return b""
+
+    active_dict_id = dict_id if dict_id is not None else get_active_dict_id()
+    kwargs = {
+        "text": spoken_text,
+        "target_language_code": language,
+        "speaker": speaker,
+        "model": "bulbul:v4-flash",
+        "pace": pace,
+        "pitch": pitch,
+        "temperature": temperature,
+        "speech_sample_rate": SAMPLE_RATE,
+        "output_audio_codec": "linear16",
+    }
+    if active_dict_id:
+        kwargs["dict_id"] = active_dict_id
+
     try:
-        res = await client.text_to_speech.convert(
-            text=text,
-            target_language_code=language,
-            speaker=speaker,
-            model="bulbul:v4-flash",
-            pace=pace,
-            pitch=pitch,
-            speech_sample_rate=SAMPLE_RATE,
-            output_audio_codec="linear16",
-        )
+        res = await client.text_to_speech.convert(**kwargs)
     except Exception as exc:
-        logger.warning("TTS synthesis failed: %s", exc)
-        code = "quota_exhausted" if getattr(exc, "status_code", None) == 429 else "transport_error"
-        raise VoiceUnavailable(code) from exc
+        status = getattr(exc, "status_code", None)
+        if active_dict_id and status in (400, 404):
+            logger.warning("Retrying TTS without dict_id %s after status %s: %s", active_dict_id, status, exc)
+            _ACTIVE_DICT_ID = None
+            kwargs.pop("dict_id", None)
+            try:
+                res = await client.text_to_speech.convert(**kwargs)
+            except Exception as retry_exc:
+                logger.warning("TTS synthesis failed: %s", retry_exc)
+                code = "quota_exhausted" if getattr(retry_exc, "status_code", None) == 429 else "transport_error"
+                raise VoiceUnavailable(code) from retry_exc
+        else:
+            logger.warning("TTS synthesis failed: %s", exc)
+            code = "quota_exhausted" if status == 429 else "transport_error"
+            raise VoiceUnavailable(code) from exc
 
     if not res or not getattr(res, "audios", None):
         raise VoiceUnavailable()

@@ -180,14 +180,10 @@ class SettingsForm extends StatelessWidget {
           ),
           // Voices are the server's; without one the app makes no sound.
           if (store.api != null) ...[
-            choice('Voice', {'Male': 'male', 'Female': 'female'}, p.voicePack, (p, v) {
-              if (p.voicePack == v) return;
-              p.voicePack = v;
-              p.voiceStyle = voiceStyles[v]!.first;
-            }),
+            choice('Voice', {'Male': 'male', 'Female': 'female'}, p.voicePack, (p, v) => p.voicePack = v),
             choice(
               'Style',
-              {for (final s in voiceStyles[p.voicePack]!) '${s[0].toUpperCase()}${s.substring(1)}': s},
+              const {'Auto': 'auto', 'Dramatic': 'dramatic', 'Story': 'story', 'Clear': 'clear'},
               p.voiceStyle,
               (p, v) => p.voiceStyle = v,
               perRow: 2,

@@ -20,8 +20,8 @@ const languages = {'English': 'en-IN', 'Hindi': 'hi-IN', 'Marathi': 'mr-IN', 'Hi
 
 /// The server's voices: the styles of each pack, its default first.
 const voiceStyles = {
-  'male': ['dramatic', 'audiobook', 'narration', 'gentle'],
-  'female': ['stories', 'edtech', 'companion', 'clear'],
+  'male': ['auto', 'dramatic', 'story', 'clear'],
+  'female': ['auto', 'dramatic', 'story', 'clear'],
 };
 
 /// One piece of a chapter from the server: a sentence, a heading, a figure or a code sample.
@@ -253,7 +253,7 @@ class Prefs {
   String server = builtServer;
 
   String voicePack = 'male';
-  String voiceStyle = 'dramatic';
+  String voiceStyle = 'auto';
   String voicePitch = 'normal';
 
   Map<String, Object> toJson() => {
@@ -289,6 +289,7 @@ class Prefs {
     // A built-in address wins, or an old typed one would stick with no way to change it.
     ..server = builtServer.isNotEmpty ? builtServer : j['server'] as String? ?? ''
     ..voicePack = j['voice_pack'] as String? ?? 'male'
-    ..voiceStyle = j['voice_style'] as String? ?? 'dramatic'
+    // A style saved by an earlier build may no longer exist.
+    ..voiceStyle = voiceStyles['male']!.contains(j['voice_style']) ? j['voice_style'] as String : 'auto'
     ..voicePitch = j['voice_pitch'] as String? ?? 'normal';
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -66,8 +67,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Palette get pal => switch (prefs.colours) {
-    Colours.peacock => Palette.peacock,
-    Colours.royal => Palette.royal,
+    Colours.light => Palette.lightMode,
+    Colours.dark => Palette.darkMode,
   };
 
   /// The book to resume: the last one opened, else the first that can be read.
@@ -88,6 +89,29 @@ class AppStore extends ChangeNotifier {
     if (server.base != prefs.server) return;
     books = theirs;
     _changed();
+    _watch();
+  }
+
+  Timer? _poll;
+
+  /// A book the server is still preparing is looked at again until it is ready or has failed.
+  void _watch() {
+    _poll?.cancel();
+    if (!books.any((b) => b.remote && !b.ready && !b.failed)) return;
+    // ponytail: asks every few seconds; a push from the server, if there are ever many users.
+    _poll = Timer(const Duration(seconds: 4), () async {
+      try {
+        await sync();
+      } on Object {
+        _watch();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
   }
 
   /// Where to find the server; empty goes back to the sample books.

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../data/models.dart';
 import '../data/seed.dart';
 import '../data/store.dart';
+import '../voice/chime.dart';
 import '../voice/voice.dart';
 
 /// What the reader screen is showing. [explain] is a figure or code sample from the server.
@@ -21,6 +22,10 @@ class ReaderController extends ChangeNotifier {
       book.chapter = opened.index;
     }
     _readSentence();
+    if (live != null) {
+      starting = true;
+      _giveUpAfter(30);
+    }
   }
 
   final AppStore store;
@@ -44,6 +49,24 @@ class ReaderController extends ChangeNotifier {
 
   /// Set while the call to the server is down.
   LinkState? link;
+
+  /// From opening a server book until its voice is first heard.
+  bool starting = false;
+  Timer? _startLimit;
+
+  // ponytail: a phone that reports no audio level would otherwise wait for ever.
+  void _giveUpAfter(int seconds) {
+    _startLimit?.cancel();
+    _startLimit = Timer(Duration(seconds: seconds), () {
+      _started();
+      notifyListeners();
+    });
+  }
+
+  void _started() {
+    starting = false;
+    _startLimit?.cancel();
+  }
 
   /// Set while the AI has asked about something and waits for the answer.
   bool asking = false;
@@ -150,6 +173,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   void show(ReaderView next) {
+    _started();
     // Going back from a figure must not make the server explain it again.
     if (next == ReaderView.read && view == ReaderView.explain && live != null) return keepReading();
     if (view == ReaderView.listen || view == ReaderView.web) voice.cancel();
@@ -169,6 +193,7 @@ class ReaderController extends ChangeNotifier {
   void openFigure() => show(store.prefs.depth == Depth.zoom1 && !busy ? ReaderView.walk : ReaderView.figure);
 
   void togglePlay() {
+    _started();
     playing = !playing;
     // Play on an answer means "carry on with the book".
     if (view == ReaderView.answer && playing) return show(ReaderView.read);
@@ -315,11 +340,17 @@ class ReaderController extends ChangeNotifier {
       // Only the quiz screen asks for grades.
       case QuizGraded():
         return;
-      case Levels():
+      case Levels(:final model):
         levels.value = event;
-        return;
+        if (!starting || model <= 0) return;
+        _started();
       case Link(:final state):
+        // The banner says what is wrong.
+        if (state != LinkState.up) _started();
         _onLink(state);
+      case SettingSet(:final change, :final message):
+        store.updatePrefs(change);
+        onNotice?.call(message);
       case Notice(:final message):
         onNotice?.call(message);
       case Remembered(:final kind, text: final line, :final note):
@@ -357,6 +388,8 @@ class ReaderController extends ChangeNotifier {
   /// The server changes what is on screen. An answer stays up until its own timer ends.
   void _onPhase(Phase phase) {
     asking = phase == Phase.recall;
+    // Anything but plain reading has its own screen or means there is nothing to wait for.
+    if (phase != Phase.reading) _started();
     switch (phase) {
       case Phase.reading:
         playing = true;
@@ -384,6 +417,11 @@ class ReaderController extends ChangeNotifier {
     if (!_inStep) {
       if (chapter != book.chapter || (text?.indexOf(blockId) ?? -1) < 0) return;
       _inStep = true;
+      // The server is on our paragraph, so its voice follows in a moment.
+      if (starting) {
+        chime();
+        _giveUpAfter(8);
+      }
     }
     if (chapter != book.chapter) {
       // Asked for by voice. Load it, then the next report finds its place.
@@ -425,6 +463,7 @@ class ReaderController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _autoReturn?.cancel();
+    _startLimit?.cancel();
     _sub.cancel();
     voice.dispose();
     levels.dispose();

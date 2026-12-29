@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
+import '../mascot.dart';
 import '../theme.dart';
 import '../voice/live_voice.dart';
 import '../voice/voice.dart';
@@ -51,6 +52,10 @@ class _RecallScreenState extends State<RecallScreen> {
   LinkState? _link;
   final _levels = ValueNotifier<Levels?>(null);
 
+  /// Whether the server's voice is being heard, held over the gaps between words.
+  bool _talking = false;
+  DateTime _heard = DateTime(0);
+
   @override
   void initState() {
     super.initState();
@@ -90,8 +95,12 @@ class _RecallScreenState extends State<RecallScreen> {
         });
       case QuizAsked(:final id, :final question) when id == '$_at':
         setState(() => _asked = question);
-      case Levels():
+      case Levels(:final model):
         _levels.value = event;
+        final now = DateTime.now();
+        if (model > 0) _heard = now;
+        final talking = now.difference(_heard) < const Duration(milliseconds: 900);
+        if (talking != _talking) setState(() => _talking = talking);
       case Link(:final state):
         setState(() => _link = state == LinkState.up ? null : state);
         // A new call knows nothing, so an open question is asked again.
@@ -177,6 +186,20 @@ class _RecallScreenState extends State<RecallScreen> {
             main: MainAxisAlignment.center,
             spacing: 20,
             children: [
+              Center(
+                child: Mascot(
+                  widget.store,
+                  !live
+                      ? MascotPose.idle
+                      : _asked == null && !_talking
+                      ? MascotPose.loading
+                      : _talking
+                      ? MascotPose.speaking
+                      : MascotPose.listening,
+                  width: 130,
+                  back: pal.dark ? null : pal.paper,
+                ),
+              ),
               Text('You saved “${_items[_at].text}”', style: txt(20)),
               Text(
                 _asked ?? (live ? 'Listen for the question.' : 'What does it mean to you?'),
@@ -224,7 +247,19 @@ class _RecallScreenState extends State<RecallScreen> {
             main: MainAxisAlignment.center,
             spacing: 20,
             children: [
-              Text(headline, style: txt(62, weight: 800, height: .92)),
+              Center(
+                child: Mascot(
+                  widget.store,
+                  _grade == Mastery.solid
+                      ? MascotPose.happy
+                      : _talking
+                      ? MascotPose.speaking
+                      : MascotPose.idle,
+                  width: 150,
+                  back: pal.dark ? null : pal.paper,
+                ),
+              ),
+              Text(headline, style: txt(48, weight: 800, height: .95)),
               Text(_items[_at].text, style: txt(24)),
               Text(note, style: txt(16)),
               // The feedback is spoken while this screen is up.

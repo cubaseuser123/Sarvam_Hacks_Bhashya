@@ -1,20 +1,25 @@
 """A one-line and a few-sentence summary of a chapter, or of one stretch of it.
 
 Each is written by the model the first time it is asked for, then kept on disk.
+There is also a spoken summary of about two minutes, as a WAV file.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
+import re
+import wave
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from sarvamai import AsyncSarvamAI
 
-from agent.translate import language_display_name, normalize_language_tag
+from agent.audio import SAMPLE_RATE, VoiceUnavailable, resolve_pitch, resolve_voices, synthesize_pcm
+from agent.translate import chunk_text_for_translate, language_display_name, normalize_language_tag
 from backend import db
 from backend.config import get_settings
 from backend.services import books as books_service
@@ -27,6 +32,8 @@ MAX_CHARS = 12000
 
 # why: a list of chapters asks for many at once, which the model's rate limit would refuse
 _gate = asyncio.Semaphore(2)
+# why: its own, so a summary someone is waiting to hear does not queue behind the list's
+_voice_gate = asyncio.Semaphore(2)
 
 
 def excerpt(blocks):
@@ -122,3 +129,91 @@ async def chapter_summary(
         result = await write_summary(text, name)
         _keep(key, result)
     return result
+
+
+async def write_script(text, language):
+    """A summary written to be listened to."""
+    key = os.getenv("SARVAM_API_KEY")
+    if not key:
+        raise HTTPException(503, "Summaries need SARVAM_API_KEY on the server")
+    prompt = (
+        "Retell this part of a book as a spoken summary of about two minutes, roughly 280 words, "
+        "or shorter if the text has less to say. Write in " + language + ". Use only what the text says. "
+        "Plain sentences for listening: no headings, lists, markdown or preamble.\n\n" + text
+    )
+    try:
+        response = await AsyncSarvamAI(api_subscription_key=key).chat.completions(
+            model="sarvam-105b-conversations",
+            max_tokens=2000,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        reply = response.choices[0].message.content or ""
+    except Exception as exc:
+        logger.warning("spoken summary failed: %s", exc)
+        raise HTTPException(502, "Could not write a summary just now") from exc
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).replace("*", "").strip()
+    if not reply:
+        raise HTTPException(502, "Could not write a summary just now")
+    return reply
+
+
+async def speak(script, language, speaker, pace, pitch):
+    """The script read aloud, as the bytes of a WAV file."""
+    client = AsyncSarvamAI(api_subscription_key=os.getenv("SARVAM_API_KEY"))
+    try:
+        # why: one request takes only so much text
+        parts = [
+            await synthesize_pcm(client, piece, language=language, speaker=speaker, pace=pace, pitch=pitch)
+            for piece in chunk_text_for_translate(script, 900)
+        ]
+    except VoiceUnavailable as exc:
+        raise HTTPException(502, "The voice is not available just now") from exc
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(SAMPLE_RATE)
+        out.writeframes(b"".join(parts))
+    return buffer.getvalue()
+
+
+@router.get("/{book_id}/chapters/{chapter_idx}/summary/audio")
+async def chapter_summary_audio(
+    book_id: str,
+    chapter_idx: int,
+    start: int = Query(default=0, ge=0),
+    end: int | None = Query(default=None, ge=1),
+    language: str = "en-IN",
+    pack: str = "female",
+    style: str = "auto",
+    pitch: str = "normal",
+    pace: float = Query(default=1.0, ge=0.5, le=2.0),
+) -> Response:
+    blocks = await asyncio.to_thread(_load, book_id, chapter_idx)
+    text = excerpt(blocks[start:end])
+    if not text:
+        raise HTTPException(404, "There is nothing to summarise there")
+    tag = normalize_language_tag(language) or "en-IN"
+    name = language_display_name(tag)
+    # why: every new pace is a new paid recording, so only quarter steps are made
+    pace = round(pace * 4) / 4
+    speaker = resolve_voices(pack, style)[1]
+    tone = resolve_pitch(pitch)
+    words = hashlib.sha1(("spoken\n" + name + "\n" + text).encode("utf-8")).hexdigest()
+    sound = hashlib.sha1(f"{words}\n{speaker}\n{pace}\n{tone}".encode("utf-8")).hexdigest()
+    folder = _cache_path().parent / "summary_audio"
+    path = folder / (sound + ".wav")
+    async with _voice_gate:
+        if path.exists():
+            data = await asyncio.to_thread(path.read_bytes)
+        else:
+            script = _cached().get(words)
+            if not script:
+                script = await write_script(text, name)
+                _keep(words, script)
+            data = await speak(script, tag, speaker, pace, tone)
+            folder.mkdir(parents=True, exist_ok=True)
+            partial = path.with_suffix(".tmp")
+            await asyncio.to_thread(partial.write_bytes, data)
+            partial.replace(path)
+    return Response(content=data, media_type="audio/wav")

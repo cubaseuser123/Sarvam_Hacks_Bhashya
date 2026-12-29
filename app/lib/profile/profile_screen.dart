@@ -11,47 +11,64 @@ import 'streak_screen.dart';
 
 /// The round button at the top right that opens [ProfileScreen].
 class ProfileButton extends StatelessWidget {
-  const ProfileButton({super.key, required this.store});
+  const ProfileButton({super.key, required this.store, this.streak = true});
   final AppStore store;
+
+  /// Off where the screen shows the streak somewhere else.
+  final bool streak;
 
   @override
   Widget build(BuildContext context) {
-    final button = Btn.icon(
-      Ph.user,
-      label: 'Profile',
-      color: store.pal.soft,
-      fg: store.pal.ink,
-      onTap: () =>
-          Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
-    );
-    final now = DateTime.now();
-    final days = store.streak.on(now);
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        Btn(
-          radius: 22,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+        if (streak) StreakBadge(store: store),
+        Btn.icon(
+          Ph.user,
+          label: 'Profile',
+          color: store.pal.soft,
           fg: store.pal.ink,
-          label: 'Reading streak: $days ${days == 1 ? 'day' : 'days'}',
           onTap: () =>
-              Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StreakScreen(store: store))),
-          // Faded until today's five minutes are in.
-          child: Opacity(
-            opacity: store.streak.doneOn(now) ? 1 : .45,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 2,
-              children: [
-                const Icon(Ph.fire, size: 26, color: flame),
-                Text('$days', style: txt(18, weight: 800, color: store.pal.ink)),
-              ],
-            ),
-          ),
+              Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ProfileScreen(store: store))),
         ),
-        button,
       ],
+    );
+  }
+}
+
+/// The flame and the number of days; opens the calendar.
+class StreakBadge extends StatelessWidget {
+  const StreakBadge({super.key, required this.store, this.color});
+  final AppStore store;
+
+  /// Behind it, where it sits on top of something.
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final days = store.streak.on(now);
+    return Btn(
+      radius: 22,
+      color: color,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      fg: store.pal.ink,
+      label: 'Reading streak: $days ${days == 1 ? 'day' : 'days'}',
+      onTap: () =>
+          Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StreakScreen(store: store))),
+      // Faded until today's five minutes are in.
+      child: Opacity(
+        opacity: store.streak.doneOn(now) ? 1 : .45,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 2,
+          children: [
+            const Icon(Ph.fire, size: 24, color: flame),
+            Text('$days', style: txt(17, weight: 800, color: store.pal.ink)),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -168,10 +185,10 @@ class ProfileScreen extends StatelessWidget {
                       pal: pal,
                       icon: Ph.palette,
                       label: 'Theme',
-                      value: store.prefs.colours == Colours.royal ? 'Dark mode' : 'Light mode',
+                      value: store.prefs.colours == Colours.dark ? 'Dark mode' : 'Light mode',
                       trailing: Ph.repeat,
                       onTap: () => store.updatePrefs(
-                        (p) => p.colours = p.colours == Colours.royal ? Colours.peacock : Colours.royal,
+                        (p) => p.colours = p.colours == Colours.dark ? Colours.light : Colours.dark,
                       ),
                     ),
                     const SizedBox(height: 12),

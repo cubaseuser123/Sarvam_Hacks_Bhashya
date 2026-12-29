@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../data/store.dart';
 import '../icons.dart';
+import '../mascot.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'add_sheet.dart';
@@ -96,11 +97,13 @@ class BookCover extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    book.readable
-                        ? '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}'
-                        : book.failed
+                    book.failed
                         ? 'Failed'
-                        : 'Not ready yet',
+                        : !book.readable
+                        ? 'Getting ready…'
+                        : book.remote && book.progress == 0
+                        ? 'Ready'
+                        : '${(book.progress * 100).round()}%${percentOnly ? '' : ' read'}',
                     maxLines: 1,
                     style: txt(13),
                   ),
@@ -135,6 +138,7 @@ class EmptyLibrary extends StatelessWidget {
               main: MainAxisAlignment.end,
               spacing: 18,
               children: [
+                Center(child: Mascot(store, MascotPose.reading, width: 200)),
                 Text('Nothing to read yet', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
                 Text('Add a book to start listening.', style: txt(20)),
                 Btn.cta(
@@ -326,70 +330,77 @@ class LibraryScreen extends StatelessWidget {
           style: txt(16, color: pal.ink),
           child: SafeArea(
             bottom: false,
-            child: CustomScrollView(
-              // Keeps the scroll position while another tab is on screen.
-              key: const PageStorageKey('library'),
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
-                  sliver: SliverToBoxAdapter(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text('Library', style: txt(62, weight: 800, height: .92, spacing: -1.86)),
-                          ),
-                        ),
-                        Btn.icon(
-                          Ph.plus,
-                          label: 'Add a book',
-                          color: pal.a,
-                          fg: pal.on(pal.a),
-                          size: 56,
-                          onTap: () => showAddSheet(context, store, openBook),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverList.builder(
-                    itemCount: levels,
-                    itemBuilder: (context, level) => _ShelfRow(
-                      level: level,
-                      dim: pal.dark,
-                      columns: columns,
-                      books: [
-                        for (final book in store.books.skip(level * columns).take(columns))
-                          DecoratedBox(
-                            decoration: const BoxDecoration(
-                              boxShadow: [
-                                BoxShadow(color: Color(0x73301A0A), blurRadius: 8, offset: Offset(3, 1)),
-                              ],
+            child: Stack(
+              children: [
+                CustomScrollView(
+                  // Keeps the scroll position while another tab is on screen.
+                  key: const PageStorageKey('library'),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
+                      sliver: SliverToBoxAdapter(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Library',
+                                  style: txt(62, weight: 800, height: .92, spacing: -1.86),
+                                ),
+                              ),
                             ),
-                            child: BookCover(
-                              book: book,
-                              compact: true,
-                              percentOnly: true,
-                              color: coverColor(store, book),
-                              fg: pal.on(coverColor(store, book)),
-                              onTap: () => openBook(book),
-                              onLongPress: () => confirmRemove(context, store, book),
+                            Btn.icon(
+                              Ph.plus,
+                              label: 'Add a book',
+                              color: pal.a,
+                              fg: pal.on(pal.a),
+                              size: 56,
+                              onTap: () => showAddSheet(context, store, openBook),
                             ),
-                          ),
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      sliver: SliverList.builder(
+                        itemCount: levels,
+                        itemBuilder: (context, level) => _ShelfRow(
+                          level: level,
+                          dim: pal.dark,
+                          columns: columns,
+                          books: [
+                            for (final book in store.books.skip(level * columns).take(columns))
+                              DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  boxShadow: [
+                                    BoxShadow(color: Color(0x73301A0A), blurRadius: 8, offset: Offset(3, 1)),
+                                  ],
+                                ),
+                                child: BookCover(
+                                  book: book,
+                                  compact: true,
+                                  percentOnly: true,
+                                  color: coverColor(store, book),
+                                  fg: pal.on(coverColor(store, book)),
+                                  onTap: () => openBook(book),
+                                  onLongPress: () => confirmRemove(context, store, book),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Room at the end, so the last level can be scrolled clear of the mascot.
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(24, 14, 96, 76),
+                      sliver: SliverToBoxAdapter(child: Text('Hold a book to remove it.', style: txt(13))),
+                    ),
+                  ],
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.all(16),
-                  sliver: SliverToBoxAdapter(
-                    child: Text('Hold a book to remove it.', textAlign: TextAlign.center, style: txt(13)),
-                  ),
-                ),
+                Buddy(store),
               ],
             ),
           ),

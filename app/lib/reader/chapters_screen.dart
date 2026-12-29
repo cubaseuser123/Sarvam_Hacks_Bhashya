@@ -9,6 +9,7 @@ import '../data/store.dart';
 import '../icons.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'summary_screen.dart';
 
 /// One choice in the list: a whole chapter, or one headed part of the only chapter.
 typedef Part = ({String title, int chapter, int start, int? end});
@@ -89,7 +90,7 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
 
   /// Loaded as their rows come into view; a long book is not fetched all at once.
   final _chapters = <int, Future<ChapterText>>{};
-  final _summaries = <(int, int), Future<Summary>>{};
+  final _summaries = <(int, int, String), Future<Summary>>{};
 
   Api get _api => widget.store.api!;
 
@@ -99,7 +100,9 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
   Future<ChapterText> _chapter(int index) =>
       index == _left.index ? Future.value(_left) : _chapters[index] ??= _api.chapter(widget.book.id, index);
 
-  Future<Summary> _summary(Part part) => _summaries[(part.chapter, part.start)] ??= _api.summary(
+  (int, int, String) _key(Part part) => (part.chapter, part.start, widget.store.prefs.language);
+
+  Future<Summary> _summary(Part part) => _summaries[_key(part)] ??= _api.summary(
     widget.book.id,
     part.chapter,
     start: part.start,
@@ -144,49 +147,28 @@ class _ChaptersScreenState extends State<ChaptersScreen> {
     }
   }
 
-  void _summarise(Part part) {
-    final pal = widget.store.pal;
-    showAppSheet(
+  /// Hears the summary of [part], then goes where the listener says.
+  Future<void> _summarise(Part part) async {
+    final parts = _parts;
+    final at = parts.indexOf(part);
+    final next = at >= 0 && at + 1 < parts.length ? parts[at + 1] : null;
+    final after = await Navigator.push(
       context,
-      widget.store,
-      part.title,
-      (sheet) => StatefulBuilder(
-        builder: (context, redraw) => FutureBuilder<Summary>(
-          future: _summary(part),
-          builder: (context, snapshot) {
-            final waiting = snapshot.connectionState != ConnectionState.done;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 16,
-              children: [
-                if (waiting)
-                  Text('Writing the summary...', style: txt(16))
-                else if (snapshot.hasError) ...[
-                  Text('Could not get a summary.', style: txt(16)),
-                  Btn.pill(
-                    'Try again',
-                    color: pal.soft,
-                    fg: pal.ink,
-                    onTap: () => redraw(() => _summaries.remove((part.chapter, part.start))),
-                  ),
-                ] else
-                  Text(snapshot.data!.long, style: txt(18, height: 1.4)),
-                Btn.cta(
-                  'Play this',
-                  icon: Ph.play,
-                  color: pal.ink,
-                  fg: pal.paper,
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    _play(part);
-                  },
-                ),
-              ],
-            );
-          },
+      MaterialPageRoute<After>(
+        builder: (_) => SummaryScreen(
+          store: widget.store,
+          book: _book,
+          title: part.title,
+          chapter: part.chapter,
+          start: part.start,
+          end: part.end,
+          next: next?.title,
         ),
       ),
     );
+    if (!mounted) return;
+    if (after == After.this_) await _play(part);
+    if (after == After.next && next != null) await _play(next);
   }
 
   @override

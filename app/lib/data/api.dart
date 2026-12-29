@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -87,6 +88,31 @@ class Api {
     return (short: j['short'] as String, long: j['summary'] as String);
   }
 
+  /// A summary of about two minutes, read aloud, as a WAV file. Making it takes a while.
+  Future<Uint8List> spokenSummary(
+    String bookId,
+    int chapter, {
+    required int start,
+    int? end,
+    required Prefs prefs,
+  }) async {
+    final path = '/books/${Uri.encodeComponent(bookId)}/chapters/$chapter/summary/audio';
+    final query = Uri(
+      queryParameters: {
+        'start': '$start',
+        if (end != null) 'end': '$end',
+        'language': prefs.language,
+        'pack': prefs.voicePack,
+        'style': prefs.voiceStyle,
+        'pitch': prefs.voicePitch,
+        'pace': '${prefs.speed}',
+      },
+    ).query;
+    final response = await http.get(_uri('$path?$query')).timeout(const Duration(minutes: 3));
+    if (response.statusCode >= 300) throw Refused(_reason(response));
+    return response.bodyBytes;
+  }
+
   /// The server reads these when it opens a book, so they are sent before connecting.
   Future<void> savePrefs(String bookId, Prefs p) async {
     // One at a time: the server's database takes one writer.
@@ -102,7 +128,9 @@ class Api {
       await _send('PUT', '/books/${Uri.encodeComponent(bookId)}/preferences', {
         'key': key,
         'value': value,
-        'scope': p.saveAlways ? 'always' : 'book',
+        // Written on the book being opened, so the app's settings hold for every book: the
+        // server lets a book's own setting beat an 'always' one.
+        'scope': 'book',
       });
     }
   }

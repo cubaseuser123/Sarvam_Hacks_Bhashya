@@ -13,7 +13,7 @@ enum Depth { zoom0, zoom1 }
 enum MemoryKind { saved, question, missed }
 
 /// The colour sets on offer; the first is the default.
-enum Colours { peacock, royal }
+enum Colours { light, dark }
 
 /// The reading languages on offer, by name. A saved tag outside these was chosen by voice.
 const languages = {'English': 'en-IN', 'Hindi': 'hi-IN', 'Marathi': 'mr-IN', 'Hinglish': 'hi-Latn'};
@@ -239,9 +239,7 @@ class Prefs {
   /// The name shown on Home and Profile. There are no accounts yet.
   String name = 'User';
 
-  bool saveAlways = false;
-
-  Colours colours = Colours.peacock;
+  Colours colours = Colours.light;
   Mode mode = Mode.normal;
   double speed = 1;
   Depth depth = Depth.zoom0;
@@ -258,7 +256,6 @@ class Prefs {
 
   Map<String, Object> toJson() => {
     'name': name,
-    'save_always': saveAlways,
     'theme': colours.name,
     'mode': mode.name,
     'speed': speed,
@@ -272,9 +269,8 @@ class Prefs {
 
   static Prefs fromJson(Map<String, dynamic> j) => Prefs()
     ..name = j['name'] as String? ?? 'User'
-    ..saveAlways = j['save_always'] as bool
-    // Phones holding a colour set that has since been removed move to the default.
-    ..colours = Colours.values.asNameMap()[j['theme']] ?? Colours.peacock
+    // Earlier builds saved the colour sets' own names: 'royal' was the dark one.
+    ..colours = const ['dark', 'royal'].contains(j['theme']) ? Colours.dark : Colours.light
     ..mode = Mode.values.byName(j['mode'] as String)
     // Earlier builds saved a named pace.
     ..speed =
@@ -289,7 +285,12 @@ class Prefs {
     // A built-in address wins, or an old typed one would stick with no way to change it.
     ..server = builtServer.isNotEmpty ? builtServer : j['server'] as String? ?? ''
     ..voicePack = j['voice_pack'] as String? ?? 'female'
-    // A style saved by an earlier build may no longer exist.
-    ..voiceStyle = voiceStyles['male']!.contains(j['voice_style']) ? j['voice_style'] as String : 'auto'
+    // A style saved by an earlier build may no longer exist. Builds that saved 'save_always' also
+    // chose Dramatic for everyone, before there was Auto.
+    ..voiceStyle =
+        voiceStyles['male']!.contains(j['voice_style']) &&
+            !(j.containsKey('save_always') && j['voice_style'] == 'dramatic')
+        ? j['voice_style'] as String
+        : 'auto'
     ..voicePitch = j['voice_pitch'] as String? ?? 'normal';
 }

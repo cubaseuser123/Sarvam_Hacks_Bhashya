@@ -88,6 +88,13 @@ class LanguageSet extends VoiceEvent {
   final String tag, message;
 }
 
+/// A setting other than the language was changed by voice; [change] puts it in the app's.
+class SettingSet extends VoiceEvent {
+  const SettingSet(this.change, this.message);
+  final void Function(Prefs prefs) change;
+  final String message;
+}
+
 /// How well a quiz answer showed the line was understood.
 class QuizGraded extends VoiceEvent {
   const QuizGraded(this.id, this.mastery);

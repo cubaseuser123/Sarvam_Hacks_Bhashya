@@ -54,7 +54,7 @@ class Palette {
   SystemUiOverlayStyle get overPaper => dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
 
   /// Navy, gold and deep red, after a painted palace ceiling.
-  static const royal = Palette(
+  static const darkMode = Palette(
     Color(0xFFE69D31),
     Color(0xFFDEA959),
     Color(0xFFE69D31),
@@ -71,7 +71,7 @@ class Palette {
     dark: true,
   );
 
-  static const peacock = Palette(
+  static const lightMode = Palette(
     Color(0xFF0B5F78),
     Color(0xFFFF9433),
     Color(0xFFFFD04A),

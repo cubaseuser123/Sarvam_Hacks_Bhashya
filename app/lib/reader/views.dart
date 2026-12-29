@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/seed.dart';
 import '../icons.dart';
+import '../mascot.dart';
 import '../theme.dart';
 import '../voice/voice_ring.dart';
 import '../widgets.dart';
@@ -20,7 +23,7 @@ class Dock extends StatelessWidget {
     final pal = c.store.pal;
     final wash = pal.wash;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 4,
@@ -75,7 +78,7 @@ class Dock extends StatelessWidget {
 }
 
 /// The chapter as a bar with a mark where each section starts; drag the knob to move.
-/// Above it, the name of where the knob is, and arrows to the chapters either side.
+/// At its ends, arrows to the chapters either side.
 class _SeekBar extends StatefulWidget {
   const _SeekBar(this.c);
   final ReaderController c;
@@ -97,16 +100,6 @@ class _SeekBarState extends State<_SeekBar> {
     final chapters = c.text?.chapters ?? const <(int, String)>[];
     final at = chapters.indexWhere((e) => e.$1 == c.text?.index);
     final many = chapters.length > 1 && at >= 0;
-    final shown = (_drag ?? c.position.toDouble()).round();
-    final here = marks.where((m) => m.$1 <= shown).lastOrNull;
-    final name = here?.$2 ?? c.text?.title ?? '';
-    // A long chapter moves the knob less than a pixel a sentence, so the count is spelled out.
-    final start = here?.$1 ?? 0;
-    final end = marks.where((m) => m.$1 > shown).firstOrNull?.$1 ?? c.length;
-    final count = marks.isEmpty
-        ? 'Sentence ${shown + 1} of ${c.length}'
-        : '${shown - start + 1} of ${end - start} in this section · '
-              '${(shown + 1) * 100 ~/ c.length}% of chapter';
 
     Widget arrow(IconData icon, String label, int to) {
       final there = to >= 0 && to < chapters.length;
@@ -115,58 +108,45 @@ class _SeekBarState extends State<_SeekBar> {
         child: Btn.icon(
           icon,
           label: label,
-          size: 36,
+          size: 40,
           iconSize: 18,
           onTap: there ? () => c.openChapter(chapters[to].$1) : null,
         ),
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: [
-        if (many || marks.isNotEmpty)
-          Row(
-            children: [
-              if (many) arrow(Ph.caretLeft, 'Previous chapter', at - 1),
-              Expanded(
-                child: Text(
-                  many ? '${at + 1}/${chapters.length} · $name' : name,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: txt(13, weight: 700),
+        if (many) arrow(Ph.caretLeft, 'Previous chapter', at - 1),
+        Expanded(
+          child: last < 1
+              ? const SizedBox(height: 40)
+              : SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 5,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+                    trackShape: _Marked([for (final (i, _) in marks) i / last]),
+                  ),
+                  child: Slider(
+                    value: (_drag ?? c.position.toDouble()).clamp(0, last),
+                    max: last,
+                    activeColor: color,
+                    inactiveColor: color.withValues(alpha: .25),
+                    semanticFormatterCallback: (v) => 'Sentence ${v.round() + 1} of ${c.length}',
+                    onChanged: (v) => setState(() => _drag = v),
+                    onChangeEnd: (v) {
+                      setState(() => _drag = null);
+                      // Let go close to a section's start and it goes there; only long chapters need it.
+                      var to = v.round();
+                      for (final (i, _) in marks) {
+                        if ((i - to).abs() <= c.length ~/ 50) to = i;
+                      }
+                      c.seek(to);
+                    },
+                  ),
                 ),
-              ),
-              if (many) arrow(Ph.caretRight, 'Next chapter', at + 1),
-            ],
-          ),
-        if (last >= 1)
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 5,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
-              trackShape: _Marked([for (final (i, _) in marks) i / last]),
-            ),
-            child: Slider(
-              value: (_drag ?? c.position.toDouble()).clamp(0, last),
-              max: last,
-              activeColor: color,
-              inactiveColor: color.withValues(alpha: .25),
-              semanticFormatterCallback: (v) => 'Sentence ${v.round() + 1} of ${c.length}',
-              onChanged: (v) => setState(() => _drag = v),
-              onChangeEnd: (v) {
-                setState(() => _drag = null);
-                // Let go close to a section's start and it goes there; only long chapters need it.
-                var to = v.round();
-                for (final (i, _) in marks) {
-                  if ((i - to).abs() <= c.length ~/ 50) to = i;
-                }
-                c.seek(to);
-              },
-            ),
-          ),
-        if (c.text != null && last >= 1) Text(count, style: txt(12, weight: 600)),
+        ),
+        if (many) arrow(Ph.caretRight, 'Next chapter', at + 1),
       ],
     );
   }
@@ -222,29 +202,156 @@ class _Marked extends RoundedRectSliderTrackShape {
   }
 }
 
-/// Sound bars plus whatever follows them, wrapping on narrow screens.
-Widget _speaking(ReaderController c, Color color, List<Widget> after) => Padding(
-  padding: const EdgeInsets.symmetric(horizontal: 24),
-  child: ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 44),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
+/// Little height for the text size the phone asks for.
+bool _short(BuildContext context) =>
+    MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) < 620;
+
+/// The foot of the page: the mascot, what she says beside her, and what can be asked under them.
+/// She grows when the bars are put away.
+class _Stage extends StatelessWidget {
+  const _Stage(
+    this.c, {
+    required this.roomy,
+    required this.pose,
+    required this.says,
+    this.lead,
+    this.actions = const [],
+    this.ai = false,
+    this.back,
+  });
+  final ReaderController c;
+  final bool roomy, ai;
+  final MascotPose pose;
+  final String says;
+
+  /// Before the words in her bubble.
+  final Widget? lead;
+  final List<Widget> actions;
+  final Color? back;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = c.store.pal;
+    final fg = DefaultTextStyle.of(context).style.color!;
+    // The AI's own words are marked in a colour the book's never have.
+    final fill = !ai
+        ? fg.withValues(alpha: .14)
+        : pal.dark
+        ? pal.e
+        : pal.paper;
+    final still = MediaQuery.disableAnimationsOf(context);
+    final short = _short(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 10, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
         children: [
-          Eq(color: color, playing: c.playing),
-          ...after,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    child: _Spawn(
+                      step: 0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: fill,
+                          // The square corner is the one that points at her.
+                          borderRadius: const BorderRadius.all(Radius.circular(20))
+                              .copyWith(bottomRight: const Radius.circular(4)),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 8,
+                            children: [
+                              ?lead,
+                              Flexible(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    says,
+                                    style: txt(
+                                      14,
+                                      weight: 700,
+                                      height: 1.25,
+                                      color: ai ? pal.on(fill) : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              TweenAnimationBuilder<double>(
+                tween: Tween(
+                  end: roomy
+                      ? 128
+                      : short
+                      ? 60
+                      : 84,
+                ),
+                duration: still ? Duration.zero : const Duration(milliseconds: 260),
+                curve: const Cubic(.23, 1, .32, 1),
+                builder: (context, width, _) => Mascot(c.store, pose, width: width, back: back),
+              ),
+            ],
+          ),
+          if (actions.isNotEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (final (i, action) in actions.indexed) _Spawn(step: i + 1, child: action)],
+            ),
         ],
       ),
-    ),
-  ),
-);
+    );
+  }
+}
+
+/// Comes out from the mascot's side, each a moment after the one before.
+class _Spawn extends StatelessWidget {
+  const _Spawn({required this.step, required this.child});
+  final int step;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    const each = 50, length = 240;
+    final total = length + each * step;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: total),
+      curve: Interval(each * step / total, 1, curve: const Cubic(.23, 1, .32, 1)),
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(24 * (1 - t), 0),
+          child: Transform.scale(scale: .95 + .05 * t, alignment: Alignment.centerRight, child: child),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
 
 class ReadView extends StatelessWidget {
-  const ReadView({super.key, required this.c});
+  const ReadView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
@@ -252,7 +359,7 @@ class ReadView extends StatelessWidget {
     // At least 3:1 against each background.
     const unread = .55;
     // Smaller type when the phone is short for its text size.
-    final short = MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) < 620;
+    final short = _short(context);
     return Column(
       children: [
         Expanded(
@@ -260,63 +367,64 @@ class ReadView extends StatelessWidget {
             main: MainAxisAlignment.center,
             spacing: 24,
             children: [
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                children: [
-                  Text(c.previous, style: txt(20, color: Palette.onA.withValues(alpha: .8))),
-                  // The server's books carry no citation marks yet.
-                  if (c.live == null)
-                    Btn(
-                      color: const Color(0x33FFFFFF),
-                      radius: 14,
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      onTap: () => showCitation(context, c),
-                      child: Text('[12]', style: txt(14), semanticsLabel: 'Citation 12'),
-                    ),
-                ],
-              ),
-              // Keeps the sentence on screen on small phones and with large text.
-              _KeepInView(
-                key: ValueKey(c.book.cursor),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      for (final (i, word) in words.indexed)
-                        TextSpan(
-                          text: '$word ',
-                          style: TextStyle(
-                            color: Palette.onA.withValues(alpha: i < c.wordsSpoken ? 1 : unread),
+              if (c.starting) ...[
+                Center(child: Mascot(c.store, MascotPose.loading, width: 190)),
+                Center(child: Text('Getting your book ready', style: txt(20, weight: 700))),
+              ] else ...[
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(c.previous, style: txt(17, color: Palette.onA.withValues(alpha: .8))),
+                    // The server's books carry no citation marks yet.
+                    if (c.live == null)
+                      Btn(
+                        color: const Color(0x33FFFFFF),
+                        radius: 14,
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        onTap: () => showCitation(context, c),
+                        child: Text('[12]', style: txt(14), semanticsLabel: 'Citation 12'),
+                      ),
+                  ],
+                ),
+                // Keeps the sentence on screen on small phones and with large text.
+                _KeepInView(
+                  key: ValueKey((c.book.cursor, roomy)),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        for (final (i, word) in words.indexed)
+                          TextSpan(
+                            text: '$word ',
+                            style: TextStyle(
+                              color: Palette.onA.withValues(alpha: i < c.wordsSpoken ? 1 : unread),
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
+                    style: txt(short ? 25 : 30, weight: 600, height: 1.2, spacing: -.5),
                   ),
-                  style: txt(short ? 30 : 38, weight: 600, height: 1.14, spacing: -.76),
                 ),
-              ),
+              ],
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Row(
-            spacing: 10,
-            children: [
-              Eq(color: Palette.onA, playing: c.playing),
-              Expanded(
-                child: Text(
-                  c.asking
-                      ? 'The AI asked you something. Answer aloud, or say “skip”'
-                      : 'The author, word for word',
-                  style: txt(15, weight: 700, height: 1.2),
-                ),
-              ),
-              if (c.live == null) Btn.pill('Figure next', onTap: c.openFigure),
-            ],
+        if (!c.starting)
+          _Stage(
+            c,
+            roomy: roomy,
+            pose: c.asking
+                ? MascotPose.listening
+                : c.playing
+                ? MascotPose.reading
+                : MascotPose.idle,
+            lead: Eq(color: Palette.onA, playing: c.playing),
+            says: c.asking
+                ? 'The AI asked you something. Answer aloud, or say “skip”'
+                : 'The author, word for word',
+            actions: [if (c.live == null) Btn.pill('Figure next', onTap: c.openFigure)],
           ),
-        ),
-        Dock(c: c),
       ],
     );
   }
@@ -344,24 +452,7 @@ class _KeepInViewState extends State<_KeepInView> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// Says these are not the author's words; a red tag where the screens share one navy.
-class _AiLabel extends StatelessWidget {
-  const _AiLabel(this.pal);
-  final Palette pal;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Text(
-      'The AI is talking, not the author',
-      style: txt(16, weight: 700, color: pal.dark ? pal.on(pal.e) : null),
-    );
-    if (!pal.dark) return text;
-    return DecoratedBox(
-      decoration: BoxDecoration(color: pal.e, borderRadius: BorderRadius.circular(20)),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), child: text),
-    );
-  }
-}
+const _aiSays = 'The AI is talking, not the author';
 
 /// The four pipeline stages. The chosen one is filled and steps out to the right.
 class _Steps extends StatelessWidget {
@@ -402,8 +493,9 @@ class _Steps extends StatelessWidget {
 }
 
 class FigureView extends StatelessWidget {
-  const FigureView({super.key, required this.c});
+  const FigureView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
@@ -413,32 +505,36 @@ class FigureView extends StatelessWidget {
         Expanded(
           child: Fill(
             children: [
-              _AiLabel(c.store.pal),
               Text(
                 'Picture a four-stage assembly line. Only the third stage may reword the author.',
-                style: txt(27, weight: 800, height: 1.15),
+                style: txt(22, weight: 800, height: 1.2),
               ),
               _Steps(ink: ink, paper: c.store.pal.paper, on: 1),
             ],
           ),
         ),
-        _speaking(c, ink, [
-          if (c.busy)
-            Text('Busy: back to the book shortly', style: txt(15, weight: 700))
-          else ...[
-            Btn.pill('Walk me through', onTap: () => c.show(ReaderView.walk)),
-            Btn.pill('Keep reading', onTap: () => c.show(ReaderView.code)),
+        _Stage(
+          c,
+          roomy: roomy,
+          ai: true,
+          pose: c.playing ? MascotPose.speaking : MascotPose.idle,
+          says: c.busy ? 'The AI talking. Back to the book shortly' : _aiSays,
+          actions: [
+            if (!c.busy) ...[
+              Btn.pill('Walk me through', onTap: () => c.show(ReaderView.walk)),
+              Btn.pill('Keep reading', onTap: () => c.show(ReaderView.code)),
+            ],
           ],
-        ]),
-        Dock(c: c),
+        ),
       ],
     );
   }
 }
 
 class WalkView extends StatelessWidget {
-  const WalkView({super.key, required this.c});
+  const WalkView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
@@ -448,55 +544,60 @@ class WalkView extends StatelessWidget {
         Expanded(
           child: Fill(
             children: [
-              Text('Step ${c.step + 1} of 4', style: txt(16, weight: 700)),
               _Steps(ink: ink, paper: c.store.pal.paper, on: c.step, onTap: c.setStep),
-              Text(pipelineSteps[c.step], style: txt(26, weight: 600, height: 1.2)),
+              Text(pipelineSteps[c.step], style: txt(21, weight: 600, height: 1.25)),
             ],
           ),
         ),
-        _speaking(c, ink, [
-          Btn.pill('Next step', onTap: () => c.setStep(c.step + 1)),
-          Btn.pill('Keep reading', onTap: () => c.show(ReaderView.code)),
-        ]),
-        Dock(c: c),
+        _Stage(
+          c,
+          roomy: roomy,
+          ai: true,
+          pose: c.playing ? MascotPose.speaking : MascotPose.idle,
+          says: 'Step ${c.step + 1} of 4',
+          actions: [
+            Btn.pill('Next step', onTap: () => c.setStep(c.step + 1)),
+            Btn.pill('Keep reading', onTap: () => c.show(ReaderView.code)),
+          ],
+        ),
       ],
     );
   }
 }
 
 class CodeView extends StatelessWidget {
-  const CodeView({super.key, required this.c});
+  const CodeView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
-    final ink = c.store.pal.ink;
     return Column(
       children: [
         Expanded(
           child: Fill(
             children: [
-              _AiLabel(c.store.pal),
               Text(
                 c.literal
                     ? 'Reading the code as written.'
                     : 'This loop reads normal text straight out, and pauses to explain everything else.',
-                style: txt(26, weight: 800, height: 1.15),
+                style: txt(22, weight: 800, height: 1.2),
               ),
               _CodeBox(c.store.pal, code),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  Btn.pill(c.literal ? 'Explain it' : 'Read the code', onTap: c.toggleLiteral),
-                  Btn.pill('Back to the book', onTap: () => c.show(ReaderView.read)),
-                ],
-              ),
             ],
           ),
         ),
-        _speaking(c, ink, [Text('Explaining code', style: txt(15, weight: 700))]),
-        Dock(c: c),
+        _Stage(
+          c,
+          roomy: roomy,
+          ai: true,
+          pose: c.playing ? MascotPose.speaking : MascotPose.idle,
+          says: _aiSays,
+          actions: [
+            Btn.pill(c.literal ? 'Explain it' : 'Read the code', onTap: c.toggleLiteral),
+            Btn.pill('Back to the book', onTap: () => c.show(ReaderView.read)),
+          ],
+        ),
       ],
     );
   }
@@ -504,12 +605,12 @@ class CodeView extends StatelessWidget {
 
 /// A figure or code sample from the server, in the AI's words.
 class ExplainView extends StatelessWidget {
-  const ExplainView({super.key, required this.c});
+  const ExplainView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
-    final ink = c.store.pal.ink;
     final part = c.highlight;
     // A walkthrough asked for aloud can start from a sentence beside the figure.
     final block = c.block?.type == 'code' && part == null ? c.block : c.figure ?? c.block;
@@ -523,58 +624,120 @@ class ExplainView extends StatelessWidget {
         Expanded(
           child: Fill(
             children: [
-              _AiLabel(c.store.pal),
               if (block?.image != null)
-                _Picture(c, block!)
+                _Picture(c, block!, roomy: roomy)
               else if (figure)
                 Text('This book has no picture for this figure.', style: txt(15, weight: 700)),
-              if (part != null) Text(part.label, style: txt(16, weight: 700)),
-              Text(words, style: txt(26, weight: 800, height: 1.15)),
+              if (part != null) Text(part.label, style: txt(16, weight: 800)),
+              Text(words, style: txt(19, weight: 600, height: 1.35)),
               if (code != null) _CodeBox(c.store.pal, code),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  if (figure && part == null && !c.busy)
-                    Btn.pill('Walk me through', onTap: () => c.live?.walkThrough()),
-                  Btn.pill('Keep reading', onTap: c.keepReading),
-                ],
-              ),
             ],
           ),
         ),
-        _speaking(c, ink, [
-          Text(figure ? 'Explaining a figure' : 'Explaining code', style: txt(15, weight: 700)),
-        ]),
-        Dock(c: c),
+        _Stage(
+          c,
+          roomy: roomy,
+          ai: true,
+          pose: c.playing ? MascotPose.speaking : MascotPose.idle,
+          says: _aiSays,
+          actions: [
+            if (figure && part == null && !c.busy)
+              Btn.pill('Walk me through', onTap: () => c.live?.walkThrough()),
+            Btn.pill('Keep reading', onTap: c.keepReading),
+          ],
+        ),
       ],
     );
   }
 }
 
 /// A figure's picture on a white card, as book diagrams are often dark lines on nothing.
-class _Picture extends StatelessWidget {
-  const _Picture(this.c, this.block);
+/// A load that fails is tried again, then left to be tapped.
+class _Picture extends StatefulWidget {
+  const _Picture(this.c, this.block, {this.roomy = false});
   final ReaderController c;
   final Block block;
+  final bool roomy;
+
+  @override
+  State<_Picture> createState() => _PictureState();
+}
+
+class _PictureState extends State<_Picture> {
+  static const _waits = [1, 3, 6];
+  var _attempt = 0;
+  Timer? _again;
+
+  String get _url => '${widget.c.store.prefs.server}${widget.block.image}';
+
+  @override
+  void didUpdateWidget(_Picture old) {
+    super.didUpdateWidget(old);
+    if (old.block.image == widget.block.image) return;
+    _again?.cancel();
+    _again = null;
+    _attempt = 0;
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _retry() async {
+    _again = null;
+    await NetworkImage(_url).evict();
+    if (mounted) setState(() => _attempt++);
+  }
 
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(20),
     child: ColoredBox(
       color: Colors.white,
-      child: ConstrainedBox(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 260),
+        curve: const Cubic(.23, 1, .32, 1),
         // Leaves room for the words about it.
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .38),
+        constraints: BoxConstraints(
+          maxHeight:
+              MediaQuery.sizeOf(context).height *
+              (widget.roomy
+                  ? .46
+                  : _short(context)
+                  ? .22
+                  : .32),
+        ),
+        width: double.infinity,
         child: Image.network(
-          '${c.store.prefs.server}${block.image}',
-          width: double.infinity,
+          _url,
+          key: ValueKey((_url, _attempt)),
           fit: BoxFit.contain,
           semanticLabel: 'Figure from the book',
-          errorBuilder: (context, error, stack) => Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('Could not load the picture', style: txt(15, color: Colors.black)),
-          ),
+          loadingBuilder: (context, child, progress) => progress == null
+              ? child
+              : const SizedBox(height: 120, child: Center(child: CircularProgressIndicator())),
+          errorBuilder: (context, error, stack) {
+            final waiting = _attempt < _waits.length;
+            if (waiting) _again ??= Timer(Duration(seconds: _waits[_attempt]), _retry);
+            return InkWell(
+              onTap: () {
+                _again?.cancel();
+                _retry();
+              },
+              child: SizedBox(
+                height: 90,
+                child: Center(
+                  child: Text(
+                    waiting ? 'Loading the picture…' : 'Picture did not load. Tap to try again',
+                    textAlign: TextAlign.center,
+                    style: txt(15, color: Colors.black),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     ),
@@ -632,24 +795,26 @@ class ListenView extends StatelessWidget {
           child: Fill(
             main: MainAxisAlignment.center,
             cross: CrossAxisAlignment.center,
-            spacing: live ? 32 : 56,
+            spacing: live ? 24 : 40,
             children: [
+              if (c.figure?.image == null)
+                Mascot(
+                  c.store,
+                  c.muted ? MascotPose.idle : MascotPose.listening,
+                  width: 130,
+                  // The usual arch is this page's own colour in the light theme.
+                  back: c.store.pal.dark ? null : c.store.pal.paper,
+                ),
               Text(
                 c.muted ? 'Mic is off' : "I'm listening",
                 textAlign: TextAlign.center,
-                style: txt(54, weight: 800, height: .95),
+                style: txt(40, weight: 800, height: 1),
               ),
               if (c.figure case final figure? when figure.image != null) _Picture(c, figure),
               live
                   ? VoiceRing(levels: c.levels, size: 72, you: ink, model: ink, child: mic)
                   : Pulse(color: ink, child: mic),
-              Text(
-                c.live == null
-                    ? 'Ask your question.\nThe book is paused on your sentence.'
-                    : 'Ask your question.\nThe answer is spoken back to you.',
-                textAlign: TextAlign.center,
-                style: txt(20),
-              ),
+              Text('Ask your question.', textAlign: TextAlign.center, style: txt(20)),
             ],
           ),
         ),
@@ -668,8 +833,9 @@ class ListenView extends StatelessWidget {
 }
 
 class AnswerView extends StatelessWidget {
-  const AnswerView({super.key, required this.c});
+  const AnswerView({super.key, required this.c, required this.roomy});
   final ReaderController c;
+  final bool roomy;
 
   @override
   Widget build(BuildContext context) {
@@ -679,25 +845,12 @@ class AnswerView extends StatelessWidget {
       children: [
         Expanded(
           child: Fill(
-            spacing: 16,
+            spacing: 14,
             children: [
-              Text('“${answer.question}”', style: txt(32, weight: 800, height: 1.1)),
-              if (c.figure case final figure? when figure.image != null) _Picture(c, figure),
-              Text(answer.answer, style: txt(22)),
-              Row(
-                spacing: 10,
-                children: [
-                  Expanded(child: Text(answer.source, style: txt(15, weight: 700))),
-                  Btn.pill(
-                    'Save',
-                    icon: Ph.bookmark,
-                    onTap: () {
-                      c.save();
-                      say(context, 'Saved to Memory');
-                    },
-                  ),
-                ],
-              ),
+              Text('“${answer.question}”', style: txt(23, weight: 800, height: 1.15)),
+              if (c.figure case final figure? when figure.image != null) _Picture(c, figure, roomy: roomy),
+              Text(answer.answer, style: txt(18)),
+              Text(answer.source, style: txt(13, weight: 700)),
               // Shows the time left; the controller's timer does the resuming.
               TweenAnimationBuilder<double>(
                 key: ValueKey((answer, c.playing)),
@@ -706,19 +859,35 @@ class AnswerView extends StatelessWidget {
                 builder: (context, value, _) => FractionallySizedBox(
                   widthFactor: value,
                   child: Container(
-                    height: 12,
-                    decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(6)),
+                    height: 8,
+                    decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(4)),
                   ),
                 ),
               ),
-              Text('Say more, or stay quiet and the book continues.', style: txt(16)),
-              // With the server, a web check is asked for aloud.
-              if (!answer.fromWeb && c.live == null)
-                Btn.pill("“What's the latest figure?”", onTap: c.searchWeb),
             ],
           ),
         ),
-        Dock(c: c),
+        _Stage(
+          c,
+          roomy: roomy,
+          ai: true,
+          pose: c.playing ? MascotPose.speaking : MascotPose.idle,
+          back: c.store.pal.dark ? null : c.store.pal.paper,
+          says: 'Say more, or stay quiet and the book continues.',
+          actions: [
+            Btn.pill(
+              'Save',
+              icon: Ph.bookmark,
+              onTap: () {
+                c.save();
+                say(context, 'Saved to Memory');
+              },
+            ),
+            // With the server, a web check is asked for aloud.
+            if (!answer.fromWeb && c.live == null)
+              Btn.pill("“What's the latest figure?”", onTap: c.searchWeb),
+          ],
+        ),
       ],
     );
   }

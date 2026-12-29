@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/store.dart';
+import '../mascot.dart';
 import '../profile/profile_screen.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -74,7 +75,7 @@ class MemoryScreen extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                ProfileButton(store: store),
+                                ProfileButton(store: store, streak: false),
                               ],
                             ),
                             Wrap(
@@ -98,7 +99,8 @@ class MemoryScreen extends StatelessWidget {
                       ),
                       short ? SizedBox(height: 360, child: deck) : Expanded(child: deck),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        // Stops short of the mascot's corner.
+                        padding: const EdgeInsets.fromLTRB(16, 8, 98, 8),
                         child: QuizButton(
                           active: active,
                           color: pal.a,
@@ -113,7 +115,16 @@ class MemoryScreen extends StatelessWidget {
                       ),
                     ],
                   );
-                  return short ? SingleChildScrollView(child: page) : page;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      short ? SingleChildScrollView(child: page) : page,
+                      Buddy(
+                        store,
+                        badge: StreakBadge(store: store, color: pal.soft),
+                      ),
+                    ],
+                  );
                 },
               ),
             ),

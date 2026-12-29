@@ -156,8 +156,6 @@ class SettingsForm extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
-          // ponytail: stored only; per-book overrides arrive with the backend's preferences.
-          choice('Save for', {'This book': false, 'Always': true}, p.saveAlways, (p, v) => p.saveAlways = v),
           choice('Mode', {'Normal': Mode.normal, 'Busy': Mode.busy}, p.mode, (p, v) => p.mode = v),
           _SpeedSlider(store: store, onChanged: onChanged),
           // Translation is the server's work, so there is nothing to choose without one.

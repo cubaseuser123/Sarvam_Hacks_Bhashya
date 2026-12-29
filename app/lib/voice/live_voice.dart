@@ -19,6 +19,17 @@ String? _languageIn(String label) {
   return null;
 }
 
+/// The setting a server notice says was changed by voice, or null if it is about something else.
+void Function(Prefs)? _settingIn(String label) {
+  final speed = double.tryParse(RegExp(r'^Pace: ([\d.]+)x$').firstMatch(label)?[1] ?? '');
+  if (speed != null) return (p) => p.speed = speed;
+  final change = RegExp(r'^(?:Mode: |Preference updated: mode=)(\w+)$').firstMatch(label);
+  if (Mode.values.asNameMap()[change?[1]] case final mode?) return (p) => p.mode = mode;
+  final depth = RegExp(r'^Preference updated: diagram_depth=(\w+)$').firstMatch(label);
+  if (Depth.values.asNameMap()[depth?[1]] case final value?) return (p) => p.depth = value;
+  return null;
+}
+
 /// A message from the server's data channel, or null if the app has no use for it.
 VoiceEvent? parseServerMessage(String text) {
   try {
@@ -60,8 +71,11 @@ VoiceEvent? parseServerMessage(String text) {
         return Notice(j['message'] as String);
       case 'action_event':
         final label = j['label'] as String;
-        final tag = _languageIn(label);
-        return tag == null ? Notice(label) : LanguageSet(tag, 'Language: ${_languageName(tag)}');
+        if (_languageIn(label) case final tag?) {
+          return LanguageSet(tag, 'Language: ${_languageName(tag)}');
+        }
+        final change = _settingIn(label);
+        return change == null ? Notice(label) : SettingSet(change, label);
     }
   } on Object {
     // A message in an unexpected shape is not worth stopping the book for.

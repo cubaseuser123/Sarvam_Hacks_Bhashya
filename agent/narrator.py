@@ -71,10 +71,12 @@ from agent.navigation import (
 )
 from agent.prism import classify_utterance, grade_recall_answer
 from agent.recall import (
+    build_chapter_fallback_anchors,
     build_recall_messages,
     build_recall_system,
     fetch_recall_anchors,
     format_resume_recap,
+    parse_chapter_end_response,
     should_run_resume_checkin,
 )
 from agent.tools import emit_action_event
@@ -124,6 +126,7 @@ STATE_TO_CLIENT = {
     "NARRATING_PROSE": "reading",
     "EXPLAINING_BLOCK": "explaining",
     "INVITING_CHOICE": "explaining",
+    "CHAPTER_END_CHOICE": "recall",
     "CONVERSING": "listening",
     "FOLLOWUP_WINDOW": "followup",
     "RECALL_CHECKIN": "recall",
@@ -320,6 +323,7 @@ class BookNarrator(FrameProcessor):
         context,
         followup_seconds=3.0,
         choice_seconds=5.0,
+        chapter_end_seconds=8.0,
         cache_dir=DEFAULT_CACHE_DIR,
     ):
         super().__init__()
@@ -328,6 +332,7 @@ class BookNarrator(FrameProcessor):
         self.context = context
         self.followup_seconds = followup_seconds
         self.choice_seconds = choice_seconds
+        self.chapter_end_seconds = chapter_end_seconds
         self.cache_dir = Path(cache_dir)
 
         self.book_id = "demo_doet"
@@ -376,6 +381,7 @@ class BookNarrator(FrameProcessor):
         self.answered_at = float("-inf")
         self.saved_this_turn = False
         self._choice_block = None
+        self._next_chapter_idx = None
         self._read_task = None
         self._followup_task = None
         self._empty_resume_task = None
@@ -477,6 +483,7 @@ class BookNarrator(FrameProcessor):
         self.last_code_block = None
         self.last_citation_block = None
         self._choice_block = None
+        self._next_chapter_idx = None
         if changed_context:
             self.qa_history = []
         self._advance_after_turn = False
@@ -548,6 +555,7 @@ class BookNarrator(FrameProcessor):
         self._block_task = None
         self._web_task = None
         self._prefetch_task = None
+        self._next_chapter_idx = None
         if self._http_client is not None and not self._http_client.is_closed:
             await self._http_client.aclose()
         logger.info(
@@ -906,24 +914,119 @@ class BookNarrator(FrameProcessor):
                 )
                 self.current_idx += 1
 
-            if self.mode == "normal":
-                recall_res = await fetch_recall_anchors(
-                    self.adapter,
-                    self.book_id,
-                    "chapter",
-                    self.chapter_idx,
-                )
-                if recall_res.get("ok") and (recall_res.get("anchors") or []):
-                    await self.start_recall_session("chapter", moment="chapter_end")
-                    self._read_task = None
-                    return
-
+            await self._handle_chapter_end()
             self._read_task = None
-            await self._set_state("IDLE")
+            return
         except asyncio.CancelledError:
             return
         except VoiceUnavailable as exc:
             await self._voice_failed(exc)
+
+    async def _speak_voice_a(self, text, translate=True):
+        if not text or not text.strip():
+            return
+        voice_a, _ = resolve_voices(self.voice_pack, self.voice_style)
+        pitch_val = resolve_pitch(self.voice_pitch)
+        target_lang = self.reading_language or "en-IN"
+        if translate:
+            spoken_text, tts_lang, _ = await self.prepare_spoken_text(
+                text,
+                source_lang="en-IN",
+                target_lang=target_lang,
+            )
+        else:
+            spoken_text = text
+            tts_lang = tts_language_code(target_lang)
+        pcm = await synthesize_pcm(
+            self._client,
+            spoken_text,
+            language=tts_lang,
+            speaker=voice_a,
+            pace=self.pace,
+            pitch=pitch_val,
+        )
+        if pcm:
+            for chunk in chunk_pcm(pcm):
+                await self.push_frame(
+                    OutputAudioRawFrame(audio=chunk, sample_rate=SAMPLE_RATE, num_channels=1),
+                    FrameDirection.DOWNSTREAM,
+                )
+            # why: wait for Voice A audio before starting the response window or entering IDLE
+            await asyncio.sleep(len(pcm) / (SAMPLE_RATE * 2))
+
+    async def _find_next_chapter_idx(self):
+        if not hasattr(self.adapter, "get_chapters"):
+            return None
+        try:
+            res = await self.adapter.get_chapters(self.book_id)
+        except Exception:
+            return None
+        if not res.get("ok"):
+            return None
+        next_idx = None
+        for ch in res.get("chapters") or []:
+            idx = ch.get("chapter_idx")
+            if isinstance(idx, int) and idx > self.chapter_idx:
+                if next_idx is None or idx < next_idx:
+                    next_idx = idx
+        return next_idx
+
+    async def _handle_chapter_end(self):
+        # why: clear prior diagram/code/interrupted refs so nothing pulls playback back into the chapter
+        self.active_diagram_block = None
+        self.last_code_block = None
+        self.last_citation_block = None
+        self._choice_block = None
+        self.interrupted_block_id = None
+        self._advance_after_turn = False
+        self._soft_paused = False
+
+        label = (self.chapter_title or self.book_title or "this page").strip()
+        next_ch = await self._find_next_chapter_idx()
+        self._next_chapter_idx = next_ch
+
+        if self.mode == "busy":
+            await emit_action_event(self, "", "End of " + label, status="ok")
+            await self._speak_voice_a("That's the end of " + label + ".")
+            self._next_chapter_idx = None
+            await self._set_state("IDLE")
+            return
+
+        if next_ch is not None:
+            prompt = (
+                "That's the end of "
+                + label
+                + ". Want a quick quiz on this chapter, move on to the next chapter, or stop here?"
+            )
+            toast = "End of chapter: quiz, next chapter, or stop?"
+        else:
+            prompt = (
+                "That's the end of "
+                + label
+                + ". Want a quick quiz on what we just covered, or should we stop here?"
+            )
+            toast = "End of page: quiz or stop?"
+
+        await emit_action_event(self, "", toast, status="ok")
+        await self._set_state("CHAPTER_END_CHOICE")
+        await self._play_earcon("enter_ai")
+        await self._speak_voice_a(prompt)
+        self._cancel_task(self._choice_task)
+        self._choice_task = asyncio.create_task(self._chapter_end_timer())
+
+    async def _chapter_end_timer(self):
+        try:
+            await asyncio.sleep(self.chapter_end_seconds)
+            while self._user_speaking:
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            return
+        if self.state == "CHAPTER_END_CHOICE":
+            label = (self.chapter_title or self.book_title or "this page").strip()
+            self._next_chapter_idx = None
+            await self._play_earcon("exit_ai")
+            await emit_action_event(self, "", "Finished " + label, status="ok")
+            await self._set_state("IDLE")
 
     async def _voice_failed(self, exc):
         """The block is not marked read, so play tries it again."""
@@ -1015,6 +1118,7 @@ class BookNarrator(FrameProcessor):
         self._choice_block = None
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
         try:
             await self._play_code_walkthrough_steps(block)
             await self.adapter.update_session_cursor(
@@ -1039,6 +1143,7 @@ class BookNarrator(FrameProcessor):
         self._choice_block = None
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
         try:
             await self._set_state("EXPLAINING_BLOCK")
             await self._play_earcon("enter_ai")
@@ -1096,6 +1201,7 @@ class BookNarrator(FrameProcessor):
         self._choice_block = None
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
         try:
             await self._play_zoom1_steps(block)
             await self.adapter.update_session_cursor(
@@ -1136,7 +1242,8 @@ class BookNarrator(FrameProcessor):
         self._read_task = None
         self._choice_task = None
         self._block_task = None
-        self.interrupted_block_id = self._current_block_id()
+        if self.state != "CHAPTER_END_CHOICE" and self.current_idx < len(self.blocks):
+            self.interrupted_block_id = self._current_block_id()
         self._soft_paused = True
         self._cancel_task(self._empty_resume_task)
         self._empty_resume_task = None
@@ -1151,6 +1258,11 @@ class BookNarrator(FrameProcessor):
             self._soft_paused = False
             self._cancel_task(self._choice_task)
             self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+            return
+        if self._soft_paused and self.state == "CHAPTER_END_CHOICE":
+            self._soft_paused = False
+            self._cancel_task(self._choice_task)
+            self._choice_task = asyncio.create_task(self._chapter_end_timer())
             return
         if self._soft_paused and self.state == "NARRATING_PROSE":
             await self._resume_from_interrupted(play_exit_earcon=False)
@@ -1176,6 +1288,17 @@ class BookNarrator(FrameProcessor):
             else:
                 self.current_idx = idx
         self._advance_after_turn = False
+        if self.current_idx >= len(self.blocks):
+            self._followup_task = None
+            self._empty_resume_task = None
+            self._next_chapter_idx = None
+            self.active_diagram_block = None
+            self.last_code_block = None
+            self.interrupted_block_id = None
+            if play_exit_earcon:
+                await self._play_earcon("exit_ai")
+            await self._set_state("IDLE")
+            return
         if play_exit_earcon:
             await self._play_earcon("exit_ai")
         # why: keep timer task reference until after exit_ai so stop_all can cancel it
@@ -1375,6 +1498,7 @@ class BookNarrator(FrameProcessor):
         self._prefetch_task = None
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
 
         self.reading_language = resolved
         self.prefs["explanation_language"] = resolved
@@ -1431,6 +1555,7 @@ class BookNarrator(FrameProcessor):
         self._empty_resume_task = None
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
 
     def _sync_nearby_blocks(self):
         self.active_diagram_block = self.find_nearby_block("diagram", max_distance=1)
@@ -1476,6 +1601,8 @@ class BookNarrator(FrameProcessor):
         if pos >= len(self.blocks):
             self.current_idx = len(self.blocks)
             self.interrupted_block_id = None
+            self.active_diagram_block = None
+            self.last_code_block = None
             await self._set_state("IDLE")
             return
 
@@ -1640,12 +1767,24 @@ class BookNarrator(FrameProcessor):
         self._cancel_task(self._block_task)
         self._soft_paused = False
         self._advance_after_turn = False
+        self._next_chapter_idx = None
         await self.start_reading(self.book_id, target_chapter, check_resume=False, from_start=True)
         return {"ok": True, "chapter_idx": target_chapter}
 
     async def prepare_recall(self, scope, moment="on_demand"):
         res = await fetch_recall_anchors(self.adapter, self.book_id, scope, self.chapter_idx)
         anchors = res.get("anchors") or []
+        if not anchors and scope in ("chapter", "on_demand") and self.blocks:
+            fallback = build_chapter_fallback_anchors(self.blocks, self.chapter_idx, limit=2)
+            if fallback:
+                res = {
+                    "ok": True,
+                    "anchors": fallback,
+                    "total": len(fallback),
+                    "scope": scope,
+                    "reason": None,
+                }
+                anchors = fallback
         if res.get("ok") and anchors:
             self.recall_anchors = anchors
             self.recall_index = 0
@@ -1732,12 +1871,35 @@ class BookNarrator(FrameProcessor):
         await self.send_memory("missed", text, note)
 
     async def record_recall_grade(self, anchor_id, mastery):
-        res = await self.adapter.update_anchor_mastery(anchor_id, mastery)
-        if not res.get("ok"):
-            return res
+        anchor = None
+        for item in self.recall_anchors:
+            if item.get("anchor_id") == anchor_id:
+                anchor = item
+                break
+        is_ephemeral = bool(
+            (anchor and anchor.get("ephemeral")) or str(anchor_id).startswith("auto_")
+        )
+        if is_ephemeral:
+            # why: chapter fallback quiz items are not DB rows unless missed and persisted below
+            if mastery != "solid" and anchor and anchor.get("block_id"):
+                try:
+                    saved = await self.adapter.save_memory_anchor(
+                        self.book_id,
+                        anchor["block_id"],
+                        "saved",
+                        "Missed in chapter quiz",
+                    )
+                    if saved.get("ok") and saved.get("anchor_id"):
+                        await self.adapter.update_anchor_mastery(saved["anchor_id"], mastery)
+                except Exception as exc:
+                    logger.warning("Persisting missed fallback anchor failed: %s", exc)
+        else:
+            res = await self.adapter.update_anchor_mastery(anchor_id, mastery)
+            if not res.get("ok"):
+                return res
+
         self._recall_graded_this_turn = True
         self._last_recall_answer = ""
-        anchor = next((a for a in self.recall_anchors if a.get("anchor_id") == anchor_id), None)
         if anchor and mastery != "solid":
             note = "You only got part of this." if mastery == "shaky" else "You did not get this one."
             await self._send_missed(anchor, note)
@@ -1823,15 +1985,21 @@ class BookNarrator(FrameProcessor):
         # why: only the first question is surely asked, so only skipping that one counts as missed
         if self.recall_anchors and self.recall_index == 0 and not self.recall_finished:
             await self._send_missed(self.recall_anchors[0], "You skipped the question about this.")
+        was_finished = self.recall_finished
         self.recall_anchors = []
         self.recall_index = 0
         self.recall_moment = None
         self.recall_finished = False
-        await self._play_earcon("exit_ai")
         if self.current_idx < len(self.blocks):
+            await self._play_earcon("exit_ai")
             self._start_prose_loop()
-        else:
-            await self._set_state("IDLE")
+            return
+        if was_finished:
+            label = (self.chapter_title or self.book_title or "this page").strip()
+            await emit_action_event(self, "", "Quiz complete", status="ok")
+            await self._speak_voice_a("Nice work, that wraps up " + label + ".")
+        await self._play_earcon("exit_ai")
+        await self._set_state("IDLE")
 
     async def _handle_client_message(self, msg):
         if not isinstance(msg, dict):
@@ -1943,6 +2111,7 @@ class BookNarrator(FrameProcessor):
             self._client_chose = True
             self.quiz = None
             self._advance_after_turn = False
+            self._next_chapter_idx = None
             async with self._load_lock:
                 self._cancel_task(self._read_task)
                 self._cancel_task(self._followup_task)
@@ -1992,9 +2161,22 @@ class BookNarrator(FrameProcessor):
             await self._exit_recall_to_reading()
             return
 
+        if self.state == "CHAPTER_END_CHOICE" and action in ("pause", "skip"):
+            self._cancel_playback_tasks()
+            self._next_chapter_idx = None
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await self._set_state("IDLE")
+            return
+
         if action in ("play", "continue"):
             if self.state == "IDLE" and not self.blocks:
                 await self.start_reading(self.book_id, self.chapter_idx)
+                return
+            if self.state == "IDLE" and self.blocks and self.current_idx >= len(self.blocks):
+                self.current_idx = 0
+                self.interrupted_block_id = None
+                self._next_chapter_idx = None
+                self._start_prose_loop()
                 return
             play_exit = self.state in ("CONVERSING", "FOLLOWUP_WINDOW")
             await self._resume_from_interrupted(play_exit_earcon=play_exit)
@@ -2046,6 +2228,9 @@ class BookNarrator(FrameProcessor):
                 self._start_prose_loop()
             else:
                 self.current_idx = len(self.blocks)
+                self.active_diagram_block = None
+                self.last_code_block = None
+                self.interrupted_block_id = None
                 await self._set_state("IDLE")
 
     def _latest_assistant_reply(self):
@@ -2071,7 +2256,7 @@ class BookNarrator(FrameProcessor):
             self._user_speaking = True
             self._cancel_task(self._followup_task)
             self._cancel_task(self._empty_resume_task)
-            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") and not self._soft_paused:
+            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE", "CHAPTER_END_CHOICE") and not self._soft_paused:
                 await self._soft_pause_prose()
             elif not self._soft_paused:
                 await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
@@ -2112,6 +2297,10 @@ class BookNarrator(FrameProcessor):
                     self._soft_paused = False
                     self._cancel_task(self._choice_task)
                     self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+                elif self.state == "CHAPTER_END_CHOICE":
+                    self._soft_paused = False
+                    self._cancel_task(self._choice_task)
+                    self._choice_task = asyncio.create_task(self._chapter_end_timer())
                 elif self._soft_paused:
                     await self._resume_from_interrupted(play_exit_earcon=False)
                 elif self.state == "FOLLOWUP_WINDOW":
@@ -2136,6 +2325,31 @@ class BookNarrator(FrameProcessor):
                 target_lang, step_back = lang_switch
                 await self.switch_reading_language(target_lang, step_back=step_back, resume=True)
                 return
+
+            if self.state == "CHAPTER_END_CHOICE":
+                end_choice = parse_chapter_end_response(
+                    text,
+                    has_next_chapter=self._next_chapter_idx is not None,
+                )
+                if end_choice == "quiz":
+                    self._next_chapter_idx = None
+                    self._soft_paused = False
+                    await self.start_recall_session("chapter", moment="chapter_end")
+                    return
+                if end_choice == "next_chapter" and self._next_chapter_idx is not None:
+                    target_ch = self._next_chapter_idx
+                    self._next_chapter_idx = None
+                    self._soft_paused = False
+                    await self.jump_to_chapter(target_ch)
+                    return
+                if end_choice == "stop":
+                    self._next_chapter_idx = None
+                    self._soft_paused = False
+                    await self._play_earcon("exit_ai")
+                    await emit_action_event(self, "", "Stopped here", status="ok")
+                    await self._set_state("IDLE")
+                    return
+                self._next_chapter_idx = None
 
             if self.state == "INVITING_CHOICE" and self._choice_block:
                 choice = parse_choice_response(text)
@@ -2303,6 +2517,10 @@ class BookNarrator(FrameProcessor):
                     self._soft_paused = False
                     self._cancel_task(self._choice_task)
                     self._choice_task = asyncio.create_task(self._choice_timer(self._choice_block))
+                elif self.state == "CHAPTER_END_CHOICE":
+                    self._soft_paused = False
+                    self._cancel_task(self._choice_task)
+                    self._choice_task = asyncio.create_task(self._chapter_end_timer())
                 elif self._soft_paused:
                     await self._resume_from_interrupted(play_exit_earcon=False)
                 elif self.state == "FOLLOWUP_WINDOW":
@@ -2315,7 +2533,7 @@ class BookNarrator(FrameProcessor):
                     return
 
             in_choice_question = self.state == "INVITING_CHOICE" and self._choice_block is not None
-            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE") or self._soft_paused:
+            if self.state in ("NARRATING_PROSE", "EXPLAINING_BLOCK", "INVITING_CHOICE", "CHAPTER_END_CHOICE") or self._soft_paused:
                 was_soft_paused = self._soft_paused
                 self._cancel_task(self._read_task)
                 self._cancel_task(self._block_task)
@@ -2324,7 +2542,7 @@ class BookNarrator(FrameProcessor):
                 if in_choice_question:
                     self.interrupted_block_id = self._choice_block.get("block_id") or self._current_block_id()
                     self._choice_block = None
-                elif not self.interrupted_block_id:
+                elif not self.interrupted_block_id and self.current_idx < len(self.blocks):
                     self.interrupted_block_id = self._current_block_id()
                 self._soft_paused = False
                 # why: avoid flushing enter_ai if prose was already interrupted on speech start
